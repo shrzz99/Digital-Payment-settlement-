@@ -36,13 +36,32 @@ const STATUS_OPTIONS = [
   'REFUND_MISMATCH',
 ].map((value) => ({ value, label: value.replaceAll('_', ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()) }))
 
-const MONEY_KEYS = /amount|difference|expected|received|outstanding|fee|tax|refund|value|volume|exposure/i
+const MONEY_KEYS = /amount|difference|expected|received|outstanding|fee|tax|refund|volume|exposure/i
 const DATE_KEYS = /date|detected_at|generated_at/i
+const COUNT_METRICS = new Set([
+  'Total transactions processed',
+  'Successfully matched',
+  'Unmatched transactions',
+  'Discrepancies detected',
+])
+const MONEY_METRICS = new Set([
+  'Expected settlement amount',
+  'Received settlement amount',
+  'Outstanding amount',
+  'Total refunds',
+  'Total processing fees',
+])
 
-function renderCell(key, value) {
+function renderCell(key, value, row = {}) {
   if (value === null || value === undefined || value === '') return '—'
   if (key === 'status' || key === 'investigation_status') return <StatusBadge status={value} />
   if (DATE_KEYS.test(key)) return <span className="text-xs text-ink-500">{formatDateTime(value)}</span>
+  if (key === 'value' && COUNT_METRICS.has(row.metric)) {
+    return <span className="tabular-nums text-ink-800">{formatNumber(Math.round(Number(value) || 0))}</span>
+  }
+  if (key === 'value' && MONEY_METRICS.has(row.metric)) {
+    return <span className="tabular-nums text-ink-800">{formatCurrency(value)}</span>
+  }
   if (MONEY_KEYS.test(key) && !Number.isNaN(Number(value))) {
     return <span className="tabular-nums text-ink-800">{formatCurrency(value)}</span>
   }
@@ -107,8 +126,8 @@ export default function Reports() {
     ? Object.keys(rows[0]).map((key) => ({
         key,
         header: key.replaceAll('_', ' ').replace(/\b\w/g, (character) => character.toUpperCase()),
-        align: MONEY_KEYS.test(key) ? 'right' : 'left',
-        render: (row) => renderCell(key, row[key]),
+        align: key === 'value' || MONEY_KEYS.test(key) ? 'right' : 'left',
+        render: (row) => renderCell(key, row[key], row),
       }))
     : []
 
