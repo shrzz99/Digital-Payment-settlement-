@@ -5,6 +5,7 @@
 - **Normalised source data:** orders, payments, refunds and settlements live in separate tables linked by business keys.
 - **Decimal money:** every monetary column uses `Numeric(18, 2)`. Python reads/writes `Decimal`, never `float`.
 - **Traceable output:** a reconciliation run owns its results; each result owns its discrepancy logs.
+- **Additive analytical layer:** reporting views sit beside the operational tables; the transactional model is not replaced.
 - **Portable types:** no SQLite-only column types, so the same models work on PostgreSQL.
 
 ## Tables
@@ -26,8 +27,8 @@
 | Table | Key columns | Constraints / indexes |
 | --- | --- | --- |
 | `reconciliation_runs` | `id`, `run_id`, `status`, `started_at`, `completed_at`, `records_processed`, `matched_count`, `partially_matched_count`, `unmatched_count`, `discrepant_count`, `expected_total`, `received_total`, `discrepancy_total`, `parameters` (JSON) | unique `run_id`; `parameters` stores the exact fee/tolerance config used |
-| `reconciliation_results` | `id`, `run_id`, `transaction_id`, `order_id`, `gateway_reference_id`, `expected_amount`, `received_amount`, `difference`, `status`, `discrepancy_reason`, `details` (JSON) | unique `(run_id, transaction_id)`; FK `run_id`; indexes on `(run_id, status)` and `order_id` |
-| `discrepancy_logs` | `id`, `discrepancy_id`, `result_id`, `transaction_reference`, `order_id`, `expected_amount`, `received_amount`, `difference`, `discrepancy_type`, `explanation`, `investigation_status`, `detected_at` | unique `discrepancy_id`; FK `result_id` (`SET NULL`); index `(investigation_status, detected_at)` |
+| `reconciliation_results` | `id`, `run_id`, `transaction_id`, `order_id`, `gateway_reference_id`, `gateway_name`, `business_date`, `expected_amount`, `received_amount`, `difference`, `status`, `discrepancy_reason`, `details` (JSON) | unique `(run_id, transaction_id)`; FK `run_id`; indexes on `(run_id, status)`, `order_id` and `(gateway_name, business_date)` |
+| `discrepancy_logs` | `id`, `discrepancy_id`, `result_id`, `transaction_reference`, `order_id`, `gateway_name`, `business_date`, `expected_amount`, `received_amount`, `difference`, `discrepancy_type`, `explanation`, `investigation_status`, `detected_at` | unique `discrepancy_id`; FK `result_id` (`SET NULL`); indexes `(investigation_status, detected_at)` and `(gateway_name, discrepancy_type)` |
 | `app_settings` | `id`, `key`, `value` (JSON), `description` | unique `key`; stores the `reconciliation` configuration |
 
 All tables except the join-free settings table include `created_at` and `updated_at` via `TimestampMixin`.
@@ -45,6 +46,36 @@ settlements ── grouped in memory by gateway_reference_id
 ```
 
 `PaymentTransaction.order_id` and `Refund.order_id` reference `merchant_orders.order_id` (the business key) rather than the surrogate primary key, so CSV imports can use human-readable identifiers directly.
+
+## Analytical layer
+
+`init_db()` applies an additive migration: it adds `gateway_name` and `business_date` to reconciliation results and discrepancy logs, backfills them from payments/orders/refunds for historical rows, creates analytical indexes and refreshes these SQL views on startup.
+
+| View | Grain | Purpose |
+| --- | --- | --- |
+| `fact_orders` | one row per merchant order | order source facts |
+| `fact_payments` | one row per payment attempt | retries and duplicate captures stay traceable |
+| `fact_refunds` | one row per refund instruction | multiple refunds per order are preserved |
+| `fact_settlements` | one row per bank settlement leg | split settlements remain separate legs |
+| `fact_reconciliation` | one row per result in a run | expected, received and difference facts |
+| `dim_gateway` | one row per gateway name | gateway dimension with transaction count |
+| `dim_status` | one row per status per domain | payment, order, settlement and reconciliation statuses |
+| `dim_discrepancy` | one row per discrepancy type | category counts and exposure |
+
+A separate `dim_date` table is not created: date analysis uses the `business_date` column on fact rows and groups by day/ISO week/month in `analytics_service.py`. This avoids forcing a star schema onto operational data while still supporting time-series analysis. `dim_merchant` is intentionally omitted because this deployment models a single merchant; adding it would create a dimension with one member.
+
+Data flow:
+
+```text
+CSV / form source data
+  → import validation and cleaning (rejects, duplicates, typed errors)
+  → normalised transactional tables
+  → reconciliation engine (Decimal-exact transformation)
+  → analytical keys + fact/dim views
+  → /api/analytics aggregation
+  → Recharts visualizations
+  → CSV / PDF reports
+```
 
 ## Result `details` JSON
 

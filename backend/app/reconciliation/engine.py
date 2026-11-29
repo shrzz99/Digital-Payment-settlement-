@@ -73,6 +73,8 @@ class ResultDraft:
     reason: str | None
     details: dict[str, Any] = field(default_factory=dict)
     discrepancies: list[DiscrepancyDraft] = field(default_factory=list)
+    gateway_name: str = "Unknown"
+    business_date: datetime | None = None
 
 
 @dataclass
@@ -132,6 +134,8 @@ class ReconciliationEngine:
                     status=draft.status,
                     discrepancy_reason=draft.reason,
                     details=json_safe(draft.details),
+                    gateway_name=draft.gateway_name,
+                    business_date=draft.business_date or now,
                 )
                 self.db.add(result)
                 self.db.flush()
@@ -150,6 +154,8 @@ class ReconciliationEngine:
                             explanation=issue.explanation,
                             investigation_status="OPEN",
                             detected_at=now,
+                            gateway_name=draft.gateway_name,
+                            business_date=draft.business_date or now,
                         )
                     )
 
@@ -244,6 +250,8 @@ class ReconciliationEngine:
                             "order_status": order.payment_status,
                             "detection": "MISSING_GATEWAY_TRANSACTION",
                         },
+                        gateway_name="Unknown",
+                        business_date=order.order_date,
                         issues=[
                             DiscrepancyDraft(
                                 transaction_reference=f"ORDER-{order.order_id}",
@@ -302,6 +310,8 @@ class ReconciliationEngine:
                             status=PENDING,
                             reason=f"Payment attempt is {status}; excluded from settlement expectation.",
                             details=detail,
+                            gateway_name=payment.gateway_name,
+                            business_date=payment.transaction_date,
                             issues=issues,
                         )
                     )
@@ -325,6 +335,8 @@ class ReconciliationEngine:
                                 ),
                                 "duplicate_capture": True,
                             },
+                            gateway_name=payment.gateway_name,
+                            business_date=payment.transaction_date,
                             issues=[
                                 DiscrepancyDraft(
                                     transaction_reference=payment.transaction_id,
@@ -347,7 +359,10 @@ class ReconciliationEngine:
                 drafts.append(self._build_canonical_result(payment, order, order_payments, retry_history, refunds_by_transaction, refunds_by_order, settled))
 
         self._build_refund_anomalies(payments, orders, completed_refunds, payment_ids, refunds_by_order, drafts)
-        self._build_unmatched_settlements(settlements, drafts)
+        reference_gateways = {
+            str(payment.gateway_reference_id).strip().upper(): payment.gateway_name for payment in payments
+        }
+        self._build_unmatched_settlements(settlements, drafts, reference_gateways)
         return drafts
 
     def _build_canonical_result(
@@ -596,6 +611,8 @@ class ReconciliationEngine:
             status=status,
             reason="; ".join(reasons) if reasons else "Expected and received net settlements agree.",
             details=details,
+            gateway_name=payment.gateway_name,
+            business_date=payment.transaction_date,
             issues=issues,
         )
 
@@ -627,6 +644,8 @@ class ReconciliationEngine:
                             },
                             "detection": "REFUND_WITHOUT_TRANSACTION",
                         },
+                        gateway_name="Unknown",
+                        business_date=refund.refund_date,
                         issues=[
                             DiscrepancyDraft(
                                 transaction_reference=refund.original_transaction_id,
@@ -656,6 +675,8 @@ class ReconciliationEngine:
                         status=REFUND_MISMATCH,
                         reason="Order is marked refunded but no completed refund record exists.",
                         details={"detection": "MISSING_REFUND_RECORD"},
+                        gateway_name="Unknown",
+                        business_date=order.order_date,
                         issues=[
                             DiscrepancyDraft(
                                 transaction_reference=f"ORDER-{order.order_id}",
@@ -673,7 +694,12 @@ class ReconciliationEngine:
                     )
                 )
 
-    def _build_unmatched_settlements(self, settlements: list[Settlement], drafts: list[ResultDraft]) -> None:
+    def _build_unmatched_settlements(
+        self,
+        settlements: list[Settlement],
+        drafts: list[ResultDraft],
+        reference_gateways: dict[str, str] | None = None,
+    ) -> None:
         unused = [settlement for settlement in settlements if settlement.id not in self._used_settlement_ids]
         groups: dict[str, list[Settlement]] = defaultdict(list)
         for settlement in unused:
@@ -691,6 +717,8 @@ class ReconciliationEngine:
                     f"Received {net} with no corresponding gateway capture."
                 )
             )
+            gateway_name = (reference_gateways or {}).get(reference, "Unknown")
+            business_date = group[0].settlement_date
             drafts.append(
                 self._make_draft(
                     transaction_id=f"SETTLEMENT-{reference}",
@@ -701,6 +729,8 @@ class ReconciliationEngine:
                     difference=subtract(ZERO, net),
                     status=UNMATCHED,
                     reason=explanation,
+                    gateway_name=gateway_name,
+                    business_date=business_date,
                     details={
                         "detection": "UNMATCHED_SETTLEMENT",
                         "settlement_count": len(group),
@@ -745,6 +775,8 @@ class ReconciliationEngine:
         details: dict[str, Any] | None = None,
         issues: list[DiscrepancyDraft] | None = None,
         difference: Decimal | None = None,
+        gateway_name: str = "Unknown",
+        business_date: datetime | None = None,
     ) -> ResultDraft:
         key = str(transaction_id).strip().upper()
         stored_id = transaction_id
@@ -763,6 +795,8 @@ class ReconciliationEngine:
             reason=reason,
             details=details or {},
             discrepancies=issues or [],
+            gateway_name=gateway_name,
+            business_date=business_date,
         )
 
     def _summarise(self, drafts: list[ResultDraft]) -> dict[str, Any]:

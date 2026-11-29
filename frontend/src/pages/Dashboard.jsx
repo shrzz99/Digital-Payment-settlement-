@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowRight,
@@ -11,6 +11,13 @@ import {
   ShieldAlert,
   WalletCards,
 } from 'lucide-react'
+import {
+  DiscrepancyCategoryChart,
+  ExpectedReceivedChart,
+  GatewayPerformanceChart,
+  ReconciliationTrendChart,
+  RefundAnalyticsChart,
+} from '../components/charts/AnalyticsCharts'
 import ChartCard from '../components/charts/ChartCard'
 import SettlementTrendChart from '../components/charts/SettlementTrendChart'
 import StatusDonut from '../components/charts/StatusDonut'
@@ -21,8 +28,17 @@ import { Card, CardHeader } from '../components/ui/Card'
 import Input from '../components/ui/Input'
 import KpiCard from '../components/ui/KpiCard'
 import PageHeader from '../components/ui/PageHeader'
+import Select from '../components/ui/Select'
 import { Skeleton } from '../components/ui/Skeleton'
-import { fetchDashboardActivity, fetchDashboardCharts, fetchDashboardSummary } from '../api/dashboard'
+import {
+  fetchDashboardActivity,
+  fetchDashboardCharts,
+  fetchDashboardSummary,
+  fetchGatewayPerformance,
+  fetchSettlementAnalytics,
+} from '../api/dashboard'
+import { fetchDiscrepancyAnalytics, fetchReconciliationTrend } from '../api/reconciliation'
+import { fetchRefundAnalytics } from '../api/refunds'
 import { useToast } from '../context/ToastContext'
 import { formatCurrency, formatDateTime, formatPercent, formatRelative } from '../utils/format'
 
@@ -31,6 +47,12 @@ const ACTIVITY_ICONS = {
   SETTLEMENT: WalletCards,
   REFUND: RotateCcw,
 }
+
+const GRANULARITY_OPTIONS = [
+  { value: 'day', label: 'Daily' },
+  { value: 'week', label: 'Weekly' },
+  { value: 'month', label: 'Monthly' },
+]
 
 function ActivityIcon({ type }) {
   const Icon = ACTIVITY_ICONS[type] || CreditCard
@@ -41,12 +63,31 @@ function ActivityIcon({ type }) {
   )
 }
 
+function sum(rows, key) {
+  return rows.reduce((total, row) => total + Number(row[key] || 0), 0)
+}
+
+function SectionLabel({ children, description }) {
+  return (
+    <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+      <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-400">{children}</h2>
+      {description && <p className="text-[11px] text-ink-400">{description}</p>}
+    </div>
+  )
+}
+
 export default function Dashboard() {
+  const navigate = useNavigate()
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
+  const [gateway, setGateway] = useState('')
+  const [granularity, setGranularity] = useState('month')
+  const [discrepancyMetric, setDiscrepancyMetric] = useState('count')
+  const [selectedPeriod, setSelectedPeriod] = useState('')
   const [summary, setSummary] = useState(null)
   const [charts, setCharts] = useState(null)
   const [activity, setActivity] = useState(null)
+  const [analytics, setAnalytics] = useState(null)
   const [loading, setLoading] = useState(true)
   const toast = useToast()
 
@@ -55,26 +96,66 @@ export default function Dashboard() {
       date_from: dateFrom ? `${dateFrom}T00:00:00` : undefined,
       date_to: dateTo ? `${dateTo}T23:59:59` : undefined,
     }
+    const analyticsParams = { ...params, gateway: gateway || undefined, granularity }
     setLoading(true)
     try {
-      const [summaryData, chartsData, activityData] = await Promise.all([
-        fetchDashboardSummary(params),
-        fetchDashboardCharts(params),
-        fetchDashboardActivity(params),
-      ])
+      const [summaryData, chartsData, activityData, settlementData, gatewayData, discrepancyData, trendData, refundData] =
+        await Promise.all([
+          fetchDashboardSummary(params),
+          fetchDashboardCharts(params),
+          fetchDashboardActivity(params),
+          fetchSettlementAnalytics(analyticsParams),
+          fetchGatewayPerformance(analyticsParams),
+          fetchDiscrepancyAnalytics(analyticsParams),
+          fetchReconciliationTrend(analyticsParams),
+          fetchRefundAnalytics(analyticsParams),
+        ])
       setSummary(summaryData)
       setCharts(chartsData)
       setActivity(activityData)
+      setAnalytics({
+        settlement: settlementData,
+        gateways: gatewayData,
+        discrepancies: discrepancyData,
+        trend: trendData,
+        refunds: refundData,
+      })
     } catch (error) {
       toast.error('Could not load the dashboard', error.normalizedMessage)
     } finally {
       setLoading(false)
     }
-  }, [dateFrom, dateTo, toast])
+  }, [dateFrom, dateTo, gateway, granularity, toast])
 
   useEffect(() => {
     load()
   }, [load])
+
+  const gatewayRows = analytics?.gateways?.gateways || []
+  const gatewayOptions = gatewayRows.map((item) => item.gateway)
+  const trendPoints = analytics?.trend?.points || []
+  const selectedPeriodRow = (analytics?.settlement?.points || []).find((item) => item.period === selectedPeriod)
+  const processed = sum(trendPoints, 'processed')
+  const matched = sum(trendPoints, 'matched')
+  const pending = sum(gatewayRows, 'pending')
+
+  const kpis = gateway
+    ? {
+        volume: sum(gatewayRows, 'volume'),
+        matched,
+        reconciliationRate: processed ? (matched / processed) * 100 : 0,
+        unmatched: sum(trendPoints, 'unmatched'),
+        discrepancy: analytics?.discrepancies?.total_exposure || 0,
+        pending,
+      }
+    : {
+        volume: summary?.total_transaction_volume || 0,
+        matched: summary?.successfully_reconciled || 0,
+        reconciliationRate: summary?.reconciliation_rate || 0,
+        unmatched: summary?.unmatched_transactions || 0,
+        discrepancy: summary?.total_discrepancy_amount || 0,
+        pending: summary?.pending_settlements || 0,
+      }
 
   return (
     <div>
@@ -123,29 +204,61 @@ export default function Dashboard() {
         </p>
       )}
 
+      <div className="card mb-5 flex flex-wrap items-end gap-3 p-4">
+        <Select
+          label="Gateway"
+          aria-label="Filter dashboard by gateway"
+          value={gateway}
+          onChange={(event) => {
+            setGateway(event.target.value)
+            setSelectedPeriod('')
+          }}
+          options={gatewayOptions}
+          placeholder="All gateways"
+          className="w-full sm:w-52"
+        />
+        <Select
+          label="Time grain"
+          aria-label="Analytics time granularity"
+          value={granularity}
+          onChange={(event) => setGranularity(event.target.value)}
+          options={GRANULARITY_OPTIONS}
+          className="w-full sm:w-36"
+        />
+        {gateway && (
+          <Button variant="ghost" size="sm" onClick={() => setGateway('')} className="mb-0.5">
+            Clear gateway
+          </Button>
+        )}
+        <p className="ml-auto self-center text-[11px] leading-relaxed text-ink-400">
+          Charts, KPIs and drill-downs use the same selected filters.
+        </p>
+      </div>
+
+      <SectionLabel description="Captures, expected settlements and exceptions">Financial overview</SectionLabel>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
         <KpiCard
           label="Payment volume"
-          value={summary?.total_transaction_volume ?? 0}
+          value={kpis.volume}
           format={(value) => formatCurrency(value, { compact: true })}
           icon={CreditCard}
           tone="accent"
           loading={loading}
-          helper={`${summary?.total_transactions ?? 0} transactions`}
+          helper={gateway ? `${gateway} captures` : `${summary?.total_transactions ?? 0} transactions`}
           index={0}
         />
         <KpiCard
           label="Matched"
-          value={summary?.successfully_reconciled ?? 0}
+          value={kpis.matched}
           icon={BadgeCheck}
           tone="success"
           loading={loading}
-          helper={`${summary?.total_orders ?? 0} merchant orders`}
+          helper={gateway ? `${processed} processed` : `${summary?.total_orders ?? 0} merchant orders`}
           index={1}
         />
         <KpiCard
           label="Reconciliation rate"
-          value={summary?.reconciliation_rate ?? 0}
+          value={kpis.reconciliationRate}
           format={(value) => formatPercent(value)}
           icon={ShieldAlert}
           tone="navy"
@@ -155,7 +268,7 @@ export default function Dashboard() {
         />
         <KpiCard
           label="Unmatched"
-          value={summary?.unmatched_transactions ?? 0}
+          value={kpis.unmatched}
           icon={AlertTriangle}
           tone="danger"
           loading={loading}
@@ -164,142 +277,218 @@ export default function Dashboard() {
         />
         <KpiCard
           label="Discrepancy value"
-          value={summary?.total_discrepancy_amount ?? 0}
+          value={kpis.discrepancy}
           format={(value) => formatCurrency(value, { compact: true })}
           icon={ShieldAlert}
           tone="warning"
           loading={loading}
-          helper="Absolute difference"
+          helper={gateway ? 'Absolute exposure' : 'Absolute difference'}
           index={4}
         />
         <KpiCard
           label="Pending settlements"
-          value={summary?.pending_settlements ?? 0}
+          value={kpis.pending}
           icon={WalletCards}
           tone="warning"
           loading={loading}
-          helper={`Refunds ${formatCurrency(summary?.total_refunds ?? 0, { compact: true })}`}
+          helper={`Refunds ${formatCurrency(analytics?.refunds?.refund_amount ?? 0, { compact: true })}`}
           index={5}
         />
       </div>
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-3">
-        <div className="min-w-0 xl:col-span-2">
+      <div className="mt-6">
+        <SectionLabel description="Reference-first matching with Decimal-exact fee and tax calculations">
+          Settlement analytics
+        </SectionLabel>
+        <div className="grid gap-5 xl:grid-cols-3">
+          <div className="min-w-0 xl:col-span-2">
+            <ChartCard
+              title="Expected vs received settlement"
+              description={`${granularity} comparison · click a period for its shortfall detail`}
+              loading={loading}
+              minHeight="min-h-[280px]"
+            >
+              <div className="flex h-full min-w-0 flex-col gap-2">
+                <div className="min-h-[210px] flex-1">
+                  <ExpectedReceivedChart
+                    data={analytics?.settlement?.points || []}
+                    onSelect={(period) => setSelectedPeriod((current) => (current === period ? '' : period))}
+                    selectedPeriod={selectedPeriod}
+                  />
+                </div>
+                {selectedPeriodRow && (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line bg-slate-50 px-3 py-2 text-[11px]">
+                    <span className="font-semibold text-ink-800">{selectedPeriodRow.label}</span>
+                    <span className="text-ink-500">Expected {formatCurrency(selectedPeriodRow.expected)}</span>
+                    <span className="text-ink-500">Received {formatCurrency(selectedPeriodRow.received)}</span>
+                    <span className="font-semibold text-danger-text">Shortfall {formatCurrency(selectedPeriodRow.difference)}</span>
+                    <span className="font-semibold text-warning-text">{formatPercent(selectedPeriodRow.shortfall_pct, 2)}</span>
+                  </div>
+                )}
+              </div>
+            </ChartCard>
+          </div>
+          <ChartCard
+            title="Gateway performance"
+            description="Captured volume, completed refunds and reconciliation rate"
+            loading={loading}
+            minHeight="min-h-[280px]"
+          >
+            <GatewayPerformanceChart
+              data={gatewayRows}
+              selectedGateway={gateway}
+              onSelect={(name) => setGateway((current) => (current === name ? '' : name))}
+            />
+          </ChartCard>
+        </div>
+
+        <div className="mt-5 grid gap-5 xl:grid-cols-3">
           <ChartCard title="Payment volume" description="Successful captures grouped by month" loading={loading}>
             <VolumeAreaChart data={charts?.payment_volume || []} />
           </ChartCard>
+          <ChartCard title="Reconciliation trend" description={`${granularity} outcome mix and success rate`} loading={loading}>
+            <ReconciliationTrendChart data={trendPoints} />
+          </ChartCard>
+          <ChartCard title="Reconciliation outcome" description="Latest run result distribution" loading={loading}>
+            <StatusDonut data={charts?.reconciliation_status || []} compact />
+          </ChartCard>
         </div>
-        <ChartCard title="Reconciliation outcome" description="Latest run result distribution" loading={loading}>
-          <StatusDonut data={charts?.reconciliation_status || []} compact />
-        </ChartCard>
-      </div>
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-3">
-        <ChartCard title="Settlement trend" description="Net bank credits received per month" loading={loading}>
-          <SettlementTrendChart data={charts?.settlement_trends || []} />
-        </ChartCard>
-        <ChartCard title="Capture statuses" description="Gateway transaction status mix" loading={loading}>
-          <StatusDonut data={charts?.payment_status_distribution || []} compact />
-        </ChartCard>
-
-        <Card>
-          <CardHeader
-            title="Recent activity"
-            description="Newest payments, settlements and refunds"
-            action={
-              <Link to="/payments" className="focus-ring inline-flex items-center gap-1 rounded text-xs font-semibold text-accent-600 hover:text-accent-700">
-                View all <ArrowRight className="h-3 w-3" />
-              </Link>
-            }
-          />
-          <div className="max-h-[320px] divide-y divide-line/70 overflow-y-auto px-5">
-            {loading ? (
-              <div className="space-y-3 py-4">
-                {[0, 1, 2, 3].map((item) => <Skeleton key={item} className="h-10 w-full" />)}
-              </div>
-            ) : activity?.recent_activity?.length ? (
-              activity.recent_activity.map((item) => (
-                <div key={item.id} className="flex items-center gap-3 py-3">
+        <div className="mt-5 grid gap-5 xl:grid-cols-3">
+          <ChartCard title="Settlement trend" description="Net bank credits received per month" loading={loading}>
+            <SettlementTrendChart data={charts?.settlement_trends || []} />
+          </ChartCard>
+          <ChartCard title="Capture statuses" description="Gateway transaction status mix" loading={loading}>
+            <StatusDonut data={charts?.payment_status_distribution || []} compact />
+          </ChartCard>
+          <ChartCard title="Recent activity" description="Newest payments, settlements and refunds" loading={loading}>
+            <div className="max-h-[240px] space-y-3 overflow-y-auto">
+              {(activity?.recent_activity || []).slice(0, 4).map((item) => (
+                <div key={item.id} className="flex items-center gap-2.5">
                   <ActivityIcon type={item.type} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-semibold text-ink-900" title={item.title}>{item.title}</p>
-                    <p className="truncate text-[11px] text-ink-500" title={`${item.subtitle} · ${formatRelative(item.timestamp)}`}>
-                      {item.subtitle} · {formatRelative(item.timestamp)}
-                    </p>
+                    <p className="truncate text-[11px] text-ink-500">{formatRelative(item.timestamp)}</p>
                   </div>
-                  <div className="shrink-0 text-right">
-                    <p className="whitespace-nowrap text-xs font-semibold tabular-nums text-ink-800">{formatCurrency(item.amount)}</p>
-                    <StatusBadge status={item.status} dot={false} className="mt-1 !text-[10px]" />
-                  </div>
+                  <span className="shrink-0 text-xs font-semibold tabular-nums text-ink-800">{formatCurrency(item.amount)}</span>
                 </div>
-              ))
-            ) : (
-              <p className="py-8 text-center text-xs text-ink-400">No activity in the selected period.</p>
-            )}
-          </div>
-        </Card>
+              ))}
+              {!activity?.recent_activity?.length && <p className="py-8 text-center text-xs text-ink-400">No activity in the selected period.</p>}
+            </div>
+          </ChartCard>
+        </div>
       </div>
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-3">
-        <div className="min-w-0 xl:col-span-2">
-          <Card>
-            <CardHeader
-              title="Exceptions to review"
-              description="Discrepancies detected by the latest run"
+      <div className="mt-6">
+        <SectionLabel description="Exception counts, financial exposure and refund outcomes">
+          Discrepancy & refund analytics
+        </SectionLabel>
+        <div className="grid gap-5 xl:grid-cols-3">
+          <div className="min-w-0 xl:col-span-2">
+            <ChartCard
+              title="Discrepancy category analysis"
+              description="Click a category to inspect the underlying records"
+              loading={loading}
               action={
-                <Link to="/discrepancies" className="focus-ring inline-flex items-center gap-1 rounded text-xs font-semibold text-accent-600 hover:text-accent-700">
-                  Investigate <ArrowRight className="h-3 w-3" />
-                </Link>
+                <div className="flex rounded-lg border border-line bg-slate-50 p-0.5">
+                  {[
+                    { value: 'count', label: 'Count' },
+                    { value: 'exposure', label: 'Exposure' },
+                  ].map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => setDiscrepancyMetric(option.value)}
+                      className={`focus-ring rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                        discrepancyMetric === option.value ? 'bg-white text-accent-700 shadow-sm' : 'text-ink-500'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
               }
-            />
-            {loading ? (
-              <div className="space-y-3 p-5">
-                {[0, 1, 2].map((item) => <Skeleton key={item} className="h-12 w-full" />)}
-              </div>
-            ) : activity?.recent_discrepancies?.length ? (
-              <div className="divide-y divide-line/70">
-                {activity.recent_discrepancies.map((item) => (
-                  <Link
-                    key={item.id}
-                    to={`/discrepancies?search=${encodeURIComponent(item.transaction_reference)}`}
-                    className="focus-ring flex flex-col gap-1 px-5 py-3 transition hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-ink-900" title={item.discrepancy_type.replaceAll('_', ' ')}>
-                        {item.discrepancy_type.replaceAll('_', ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase())}
-                      </p>
-                      <p className="truncate font-mono text-[11px] text-ink-500" title={`${item.transaction_reference} · ${formatDateTime(item.detected_at)}`}>
-                        {item.transaction_reference} · {formatDateTime(item.detected_at)}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-3">
-                      <span className="whitespace-nowrap text-xs font-semibold tabular-nums text-danger-text">{formatCurrency(item.difference)}</span>
-                      <StatusBadge status={item.investigation_status} dot={false} />
-                    </div>
+            >
+              <DiscrepancyCategoryChart
+                data={analytics?.discrepancies?.categories || []}
+                metric={discrepancyMetric}
+                onSelect={(category) => navigate(`/discrepancies?type=${encodeURIComponent(category)}`)}
+              />
+            </ChartCard>
+          </div>
+          <ChartCard
+            title="Refund analytics"
+            description="Completed amount with refund status counts"
+            loading={loading}
+          >
+            <RefundAnalyticsChart data={analytics?.refunds?.points || []} />
+          </ChartCard>
+        </div>
+      </div>
+
+      <div className="mt-6">
+        <SectionLabel description="Exception queue and reconciliation engine context">Transaction details</SectionLabel>
+        <div className="grid gap-5 xl:grid-cols-3">
+          <div className="min-w-0 xl:col-span-2">
+            <Card>
+              <CardHeader
+                title="Exceptions to review"
+                description="Discrepancies detected by the latest run"
+                action={
+                  <Link to="/discrepancies" className="focus-ring inline-flex items-center gap-1 rounded text-xs font-semibold text-accent-600 hover:text-accent-700">
+                    Investigate <ArrowRight className="h-3 w-3" />
                   </Link>
-                ))}
-              </div>
-            ) : (
-              <p className="px-5 py-10 text-center text-xs text-ink-400">No discrepancies detected in this period.</p>
-            )}
+                }
+              />
+              {loading ? (
+                <div className="space-y-3 p-5">
+                  {[0, 1, 2].map((item) => <Skeleton key={item} className="h-12 w-full" />)}
+                </div>
+              ) : activity?.recent_discrepancies?.length ? (
+                <div className="divide-y divide-line/70">
+                  {activity.recent_discrepancies.map((item) => (
+                    <Link
+                      key={item.id}
+                      to={`/discrepancies?search=${encodeURIComponent(item.transaction_reference)}`}
+                      className="focus-ring flex flex-col gap-1 px-5 py-3 transition hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-ink-900" title={item.discrepancy_type.replaceAll('_', ' ')}>
+                          {item.discrepancy_type.replaceAll('_', ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase())}
+                        </p>
+                        <p className="truncate font-mono text-[11px] text-ink-500" title={`${item.transaction_reference} · ${formatDateTime(item.detected_at)}`}>
+                          {item.transaction_reference} · {formatDateTime(item.detected_at)}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-3">
+                        <span className="whitespace-nowrap text-xs font-semibold tabular-nums text-danger-text">{formatCurrency(item.difference)}</span>
+                        <StatusBadge status={item.investigation_status} dot={false} className="!text-[10px]" />
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              ) : (
+                <p className="px-5 py-10 text-center text-xs text-ink-400">No discrepancies detected in this period.</p>
+              )}
+            </Card>
+          </div>
+
+          <Card className="bg-navy-950 text-white">
+            <div className="p-5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent-400">Reconciliation engine</p>
+              <h3 className="mt-2 text-base font-semibold tracking-tight">Reference-first, decimal-exact matching</h3>
+              <p className="mt-2 text-xs leading-relaxed text-slate-400">
+                Gateway references are matched first, then order references validated by amount and date. Every fee, tax and
+                refund is calculated with Decimal precision.
+              </p>
+              <Link to="/reconciliation" className="focus-ring mt-5 inline-flex">
+                <Button variant="accent" size="sm" iconRight={ArrowRight}>
+                  Open center
+                </Button>
+              </Link>
+            </div>
           </Card>
         </div>
-
-        <Card className="bg-navy-950 text-white">
-          <div className="p-5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent-400">Reconciliation engine</p>
-            <h3 className="mt-2 text-base font-semibold tracking-tight">Reference-first, decimal-exact matching</h3>
-            <p className="mt-2 text-xs leading-relaxed text-slate-400">
-              Gateway references are matched first, then order references validated by amount and date. Every fee, tax and
-              refund is calculated with Decimal precision.
-            </p>
-            <Link to="/reconciliation" className="focus-ring mt-5 inline-flex">
-              <Button variant="accent" size="sm" iconRight={ArrowRight}>
-                Open center
-              </Button>
-            </Link>
-          </div>
-        </Card>
       </div>
     </div>
   )

@@ -15,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from .config import CORS_ORIGINS, SAMPLE_CSV_DIR
 from .database import SessionLocal, init_db
 from .routes import (
+    analytics,
     auth,
     dashboard,
     orders,
@@ -81,6 +82,7 @@ async def database_error_handler(_: Request, exc: SQLAlchemyError) -> JSONRespon
 
 
 for router in (
+    analytics.router,
     auth.router,
     dashboard.router,
     orders.router,

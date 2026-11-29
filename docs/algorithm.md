@@ -126,3 +126,24 @@ Re-running never mutates a previous run. A defensive `_result_keys` guard preven
 ## 8. Configuration impact
 
 Fee rate, fixed fee, tax rate, date tolerance and amount tolerance are editable in **Settings**. They are stored in `app_settings` and snapshotted into each run's `parameters`, so changing settings affects only subsequent runs. **Save & run** performs both actions in one click.
+
+## 9. Analytical layer and shared metrics
+
+Reconciliation results and discrepancy logs carry two additive denormalised keys: `gateway_name` and `business_date`. `init_db()` backfills them for historical rows, and every new run populates them directly. The keys let analytics filter by the business date of the source transaction instead of the row's insertion time, so re-running an old batch does not move its figures into a new period.
+
+`init_db()` also refreshes SQL views that expose operational rows at analytical grains: `fact_orders`, `fact_payments`, `fact_refunds`, `fact_settlements`, `fact_reconciliation`, `dim_gateway`, `dim_status` and `dim_discrepancy`. `backend/app/services/analytics_service.py` is the single definition of every reported metric; the API, charts and report rows all call it, so the same filter set produces the same numbers everywhere.
+
+| Metric | Definition |
+| --- | --- |
+| Expected settlement | `retained − fee − tax`, grouped by `business_date` |
+| Settlement difference | `expected − received`; a negative value is an over-settlement |
+| Shortfall % | `difference ÷ expected × 100` for the period |
+| Reconciliation success rate | `MATCHED ÷ eligible results × 100`, excluding `PENDING` and `DUPLICATE` attempts |
+| Run success rate | `MATCHED ÷ all results in the run × 100` (shown in Reconciliation Center; has a wider denominator and is therefore lower) |
+| Payment failure rate | `FAILED captures ÷ all captures × 100` for a gateway |
+| Refund rate | `completed refund amount ÷ successful captured volume × 100` |
+| Discrepancy exposure | sum of `abs(difference)` over discrepancy logs |
+| Unique affected transactions | distinct `transaction_reference` values in a discrepancy category |
+| Resolution rate | `(RESOLVED + IGNORED) ÷ discrepancy logs × 100` |
+
+No average settlement-delay metric is claimed: settlement-date and capture-date lag is not persisted for every outcome, so the application does not invent one. A separate `dim_date` table is unnecessary because date analysis groups the persisted `business_date` by day, ISO week or month; `dim_merchant` is intentionally omitted for this single-merchant deployment.

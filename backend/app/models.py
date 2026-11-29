@@ -134,6 +134,7 @@ class ReconciliationResult(TimestampMixin, Base):
         UniqueConstraint("run_id", "transaction_id", name="uq_result_run_transaction"),
         Index("ix_result_run_status", "run_id", "status"),
         Index("ix_result_order", "order_id"),
+        Index("ix_result_gateway_date", "gateway_name", "business_date"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -149,6 +150,10 @@ class ReconciliationResult(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
     discrepancy_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    # Denormalised analytical keys. They are populated by the engine and backfilled
+    # for historical rows so the reporting layer never has to parse the details JSON.
+    gateway_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    business_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     run: Mapped[ReconciliationRun] = relationship(back_populates="results")
     discrepancies: Mapped[list["DiscrepancyLog"]] = relationship(back_populates="result", cascade="all, delete-orphan")
@@ -158,6 +163,7 @@ class DiscrepancyLog(TimestampMixin, Base):
     __tablename__ = "discrepancy_logs"
     __table_args__ = (
         Index("ix_discrepancy_status_date", "investigation_status", "detected_at"),
+        Index("ix_discrepancy_gateway_type", "gateway_name", "discrepancy_type"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -174,6 +180,8 @@ class DiscrepancyLog(TimestampMixin, Base):
     explanation: Mapped[str] = mapped_column(Text, nullable=False)
     investigation_status: Mapped[str] = mapped_column(String(30), default="OPEN", index=True, nullable=False)
     detected_at: Mapped[datetime] = mapped_column(DateTime, index=True, nullable=False)
+    gateway_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    business_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     result: Mapped[ReconciliationResult | None] = relationship(back_populates="discrepancies")
 

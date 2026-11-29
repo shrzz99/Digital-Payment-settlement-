@@ -40,3 +40,14 @@ export function CustomTooltip({ active, payload, label, formatter }) {
 }
 
 export const AXIS_STYLE = { fontSize: 11, fill: '#94A3B8' }
+
+export function ChartEmpty({ message = 'No data available for the selected filters.' }) {
+  return (
+    <div className="flex h-full min-h-[160px] w-full flex-col items-center justify-center gap-2 px-4 text-center">
+      <div className="rounded-full bg-slate-100 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-ink-400">
+        No data
+      </div>
+      <p className="max-w-[280px] text-xs leading-relaxed text-ink-500">{message}</p>
+    </div>
+  )
+}

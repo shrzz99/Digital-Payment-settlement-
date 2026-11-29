@@ -19,6 +19,20 @@ Reference baseline from the latest seeded run:
 
 Seeded source data: 120 orders, 134 payment transactions, 15 refunds and 128 settlement legs.
 
+Analytical baseline with no filters applied (from `/api/analytics/*` on the seeded database):
+
+| Metric | Value |
+| --- | ---: |
+| Expected settlement | ₹14,84,937.19 |
+| Received settlement | ₹14,61,187.00 |
+| Signed difference / shortfall | ₹23,750.19 / 1.6% |
+| Discrepancy logs / absolute exposure | 168 / ₹6,71,813.64 |
+| Completed refunds / refund rate | 15 / ₹1,42,469.05 / 8.26% |
+| Gateway captures (Stripe / RazorPay / PayU) | 52 / 39 / 43 |
+| Gateway reconciliation rates | 69.57% / 78.38% / 86.84% |
+
+The gateway rate and the run rate (94 ÷ 146 = 64.38%) intentionally use different denominators: gateway analytics excludes pending and duplicate attempts, while the run summary counts every persisted result.
+
 ---
 
 ## Step 1 — Sign in (30 s)
@@ -33,14 +47,19 @@ Click **Sign in to workspace**.
 
 Point to the six KPI cards.
 
-Say: *"None of these numbers are hardcoded. They come from `/api/dashboard/summary`, which sums persisted payments, orders, refunds and settlements. The reconciliation KPIs come from the latest run."*
+Say: *"None of these numbers are hardcoded. The KPIs come from `/api/dashboard/summary`, which sums persisted payments, orders, refunds and settlements; the analytical charts come from `/api/analytics/*`, backed by fact/dimension views over those same records."*
 
 Actions to show:
 
-- Change the date range → all KPIs and charts reload.
+- Change the date range, choose a gateway or switch daily/weekly/monthly grain → KPIs and all analytical charts reload together.
+- Show **Expected vs received settlement**: grouped bars, tooltips with shortfall %, and click a period for its exact figures.
+- Show **Gateway performance**: captured volume versus completed refunds with reconciliation rate per gateway; click a gateway to filter the whole dashboard.
+- Show **Discrepancy category analysis**, toggle **Count / Exposure**, then click a category to land on the filtered exception table.
+- Show **Refund analytics**: monthly status counts with the completed-amount line and the 8.26% refund rate.
 - Click **Refresh** → the loading skeletons appear and data is fetched again.
-- Hover a chart → tooltips show exact currency values.
 - Open **Exceptions to review** → each row has a discrepancy type, amount and investigation badge.
+
+Say: *"Every chart, KPI and report reads the same metric definitions in `analytics_service.py`, so a filter can never make the dashboard disagree with an export."*
 
 ## Step 3 — Source datasets (2 min)
 
@@ -83,9 +102,11 @@ Show:
 - The new `RUN-…` identifier in the KPI helper text.
 - Records processed / matched / unmatched / discrepancy value.
 - Outcome distribution bars built from `status_counts`.
+- **Reconciliation performance trend**: processed, matched, partial and unmatched records with the success-rate line; switch day/week/month grain.
+- **Run comparison**: recent runs by matched count and discrepancy value; click a run to focus the results table.
 - Run history; the newly created run is at the top.
 
-Say: *"Each run snapshots the fee configuration and stores one result per transaction, unique per run. Re-running never overwrites history."*
+Say: *"Each run snapshots the fee configuration and stores one result per transaction, unique per run. Re-running never overwrites history, so we can compare runs over time."*
 
 ## Step 6 — Inspect evidence (1.5 min)
 
@@ -111,22 +132,23 @@ Good examples to search for in the results table:
 
 Go to **Discrepancies**.
 
-1. Filter by type `PARTIALLY_MATCHED` or status `OPEN`.
-2. Click a row and read the plain-language explanation.
-3. Choose **In review** and click **Save status** — the table updates via PATCH.
-4. Click **Export CSV** to download the discrepancy log.
+1. Filter by a category from the chart, for example `PARTIAL_SETTLEMENT` (30 logs, ₹1,14,588.99 exposure) or status `OPEN`.
+2. Toggle the chart to **Exposure** to prioritise `MISSING_SETTLEMENT` (₹2,03,742.63) over high-count, low-value fee errors.
+3. Click a row and read the plain-language explanation.
+4. Choose **In review** and click **Save status** — the table updates via PATCH.
+5. Click **Export CSV** to download the discrepancy log.
 
-Say: *"Investigation state is separate from engine status, so an operator can work an exception without changing the financial result."*
+Say: *"Investigation state is separate from engine status, so an operator can work an exception without changing the financial result. Counting and valuing exceptions on the same chart shows where to spend review time."*
 
 ## Step 8 — Reports (1 min)
 
 Go to **Reports**.
 
-- Switch between **Executive summary**, **Daily reconciliation**, **Transaction detail**, **Bank settlement detail** and **Discrepancy log**.
-- Apply a date range and status filter.
+- Switch among all nine kinds: **Executive summary**, **Daily reconciliation**, **Transaction detail**, **Bank settlement detail**, **Gateway performance**, **Discrepancy log**, **Discrepancy analysis**, **Refund report** and **Reconciliation history**.
+- Apply a date range, result status and gateway filter; point out the gateway rows match the dashboard chart.
 - Click **Export CSV**, then **Export PDF**.
 
-Open the PDF and point out the generated timestamp, record count and table.
+Open the PDF and point out the generated timestamp, record count and table. Say: *"These extended reports call the same analytics service as the charts, so the jury can reconcile any visual against a downloadable row."*
 
 ## Step 9 — Settings and rerun (1 min)
 
@@ -143,6 +165,8 @@ Say: *"Changing settings never rewrites past runs because each run stores its ow
 ## If something looks inconsistent
 
 - Dashboard reconciliation KPIs always describe the **latest run**, while source-data KPIs describe all records in the selected date range.
+- The gateway reconciliation rate excludes pending and duplicate attempts; the run success rate counts every result. Both are labelled so the two figures are not mistaken for the same measure.
+- Settlement shortfall is signed: a negative difference is an over-settlement, not missing money.
 - `PENDING` payments are excluded from settlement expectations but still counted as results.
 - A settlement with `PENDING` status is considered during matching but flagged as `PENDING_SETTLEMENT`.
 - Split settlements are one logical match but several table rows; the result's `settlement_count` shows how many legs were used.

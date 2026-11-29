@@ -56,6 +56,23 @@ Date filters apply to transaction/settlement/refund dates; reconciliation result
 
 ---
 
+## Analytics
+
+All analytics endpoints require authentication. They read persisted records and the fact/dimension views created by `init_db()`. `granularity` accepts `day`, `week` or `month`; `gateway` is case-insensitive; `run_id` accepts a `RUN-…` id or the literal `LATEST`.
+
+| Method | Endpoint | Query parameters | Returns |
+| --- | --- | --- | --- |
+| GET | `/api/analytics/settlement` | `date_from`, `date_to`, `granularity=month`, `gateway`, `run_id` | Period points with expected, received, difference, shortfall %, transactions |
+| GET | `/api/analytics/gateways` | `date_from`, `date_to`, `gateway` | Per-gateway transactions, success/failure/pending, volume, refund amount, reconciliation rate, discrepancy count |
+| GET | `/api/analytics/discrepancies` | `date_from`, `date_to`, `status`, `gateway` | Category records, unique transactions, exposure, open and resolved counts |
+| GET | `/api/analytics/reconciliation-trend` | `date_from`, `date_to`, `granularity=day`, `run_id`, `gateway` | Period counts/rate plus up to 12 recent runs for comparison |
+| GET | `/api/analytics/refunds` | `date_from`, `date_to`, `gateway` | Refund counts/status, completed amount, refund rate and monthly points |
+| GET | `/api/analytics/data-model` | — | Fact/dimension view names, row counts and source tables |
+
+`status` on `/analytics/discrepancies` is an investigation status (`OPEN`, `IN_REVIEW`, `RESOLVED`, `IGNORED`). `status` on the dashboard/reconciliation/report endpoints is a result status.
+
+---
+
 ## Source datasets
 
 Replace `<dataset>` with `orders`, `payments`, `refunds` or `settlements`.
@@ -122,18 +139,22 @@ Additional detail endpoints:
 
 | Method | Endpoint | Query parameters |
 | --- | --- | --- |
-| GET | `/api/reports/summary` | `date_from`, `date_to`, `status` |
-| GET | `/api/reports/rows` | `kind`, `date_from`, `date_to`, `status` |
-| GET | `/api/reports/export/csv` | `kind`, `date_from`, `date_to`, `status` |
-| GET | `/api/reports/export/pdf` | `kind`, `date_from`, `date_to`, `status` |
+| GET | `/api/reports/summary` | `date_from`, `date_to`, `status`, `gateway` |
+| GET | `/api/reports/rows` | `kind`, `date_from`, `date_to`, `status`, `gateway` |
+| GET | `/api/reports/export/csv` | `kind`, `date_from`, `date_to`, `status`, `gateway` |
+| GET | `/api/reports/export/pdf` | `kind`, `date_from`, `date_to`, `status`, `gateway` |
 
 Allowed `kind` values:
 
-- `summary` — nine labelled metrics
+- `summary` — executive metrics
 - `date` — daily transaction, expected, received and discrepancy counts
 - `transaction` — one row per reconciliation result
 - `settlement` — one row per bank settlement
+- `gateway` — gateway performance metrics from `/analytics/gateways`
 - `discrepancy` — one row per discrepancy log
+- `discrepancy_analysis` — category counts, unique transactions, open/resolved logs and exposure
+- `refund` — monthly refund counts and completed amount from `/analytics/refunds`
+- `reconciliation_history` — recent runs with matched counts, rate, expected/received and discrepancy value
 
 Invalid kinds return `400`. Exports include `Content-Disposition: attachment; filename="..."`. PDFs are rendered with ReportLab and show the first 120 rows.
 

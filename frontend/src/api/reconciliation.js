@@ -36,3 +36,13 @@ export async function updateDiscrepancy(id, investigationStatus) {
   })
   return data
 }
+
+export async function fetchDiscrepancyAnalytics(params = {}) {
+  const { data } = await client.get('/analytics/discrepancies', { params })
+  return data
+}
+
+export async function fetchReconciliationTrend(params = {}) {
+  const { data } = await client.get('/analytics/reconciliation-trend', { params })
+  return data
+}

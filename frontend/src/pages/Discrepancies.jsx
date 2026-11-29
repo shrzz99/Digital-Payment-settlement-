@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Download, RefreshCw, Search, ShieldCheck } from 'lucide-react'
+import { DiscrepancyCategoryChart } from '../components/charts/AnalyticsCharts'
+import ChartCard from '../components/charts/ChartCard'
 import DetailRow from '../components/data/DetailRow'
 import DetailSection from '../components/data/DetailSection'
 import { StatusBadge } from '../components/ui/Badge'
 import Button from '../components/ui/Button'
+import { Card } from '../components/ui/Card'
 import DataTable from '../components/ui/DataTable'
 import Input from '../components/ui/Input'
 import RefText from '../components/ui/RefText'
@@ -13,7 +16,7 @@ import PageHeader from '../components/ui/PageHeader'
 import Pagination from '../components/ui/Pagination'
 import Select from '../components/ui/Select'
 import { downloadReport } from '../api/reports'
-import { fetchDiscrepancies, updateDiscrepancy } from '../api/reconciliation'
+import { fetchDiscrepancies, fetchDiscrepancyAnalytics, updateDiscrepancy } from '../api/reconciliation'
 import { useToast } from '../context/ToastContext'
 import useDebounce from '../hooks/useDebounce'
 import { formatCurrency, formatDateTime } from '../utils/format'
@@ -102,14 +105,17 @@ const columns = [
 export default function Discrepancies() {
   const [searchParams] = useSearchParams()
   const urlSearch = searchParams.get('search') || ''
+  const urlType = searchParams.get('type') || ''
   const [search, setSearch] = useState(urlSearch)
   const debouncedSearch = useDebounce(search, 300)
   const [status, setStatus] = useState('')
-  const [type, setType] = useState('')
+  const [type, setType] = useState(urlType)
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
+  const [metric, setMetric] = useState('count')
   const [page, setPage] = useState(1)
   const [data, setData] = useState({ items: [], total: 0, pages: 1 })
+  const [analytics, setAnalytics] = useState(null)
   const [loading, setLoading] = useState(true)
   const [selected, setSelected] = useState(null)
   const [newStatus, setNewStatus] = useState('OPEN')
@@ -118,8 +124,9 @@ export default function Discrepancies() {
 
   useEffect(() => {
     setSearch(urlSearch)
+    setType(urlType)
     setPage(1)
-  }, [urlSearch])
+  }, [urlSearch, urlType])
 
   useEffect(() => {
     setPage(1)
@@ -134,11 +141,21 @@ export default function Discrepancies() {
     date_from: dateFrom ? `${dateFrom}T00:00:00` : undefined,
     date_to: dateTo ? `${dateTo}T23:59:59` : undefined,
   }
+  const analyticsParams = {
+    status: status || undefined,
+    date_from: params.date_from,
+    date_to: params.date_to,
+  }
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      setData(await fetchDiscrepancies(params))
+      const [rows, summary] = await Promise.all([
+        fetchDiscrepancies(params),
+        fetchDiscrepancyAnalytics(analyticsParams),
+      ])
+      setData(rows)
+      setAnalytics(summary)
     } catch (error) {
       toast.error('Could not load discrepancies', error.normalizedMessage)
     } finally {
@@ -191,6 +208,15 @@ export default function Discrepancies() {
   }
 
   const hasFilters = Boolean(search || status || type || dateFrom || dateTo)
+  const typeOptions = [...TYPE_OPTIONS]
+  for (const category of analytics?.categories || []) {
+    if (!typeOptions.some((option) => option.value === category.category)) {
+      typeOptions.push({
+        value: category.category,
+        label: category.category.replaceAll('_', ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()),
+      })
+    }
+  }
 
   return (
     <div>
@@ -205,6 +231,77 @@ export default function Discrepancies() {
           </>
         }
       />
+
+      <div className="mb-5 grid gap-5 xl:grid-cols-3">
+        <div className="min-w-0 xl:col-span-2">
+          <ChartCard
+            title="Discrepancy category analysis"
+            description="Click any category to filter the exception table below"
+            loading={loading || !analytics}
+            minHeight="min-h-[280px]"
+            action={
+              <div className="flex rounded-lg border border-line bg-slate-50 p-0.5">
+                {[
+                  { value: 'count', label: 'Count' },
+                  { value: 'exposure', label: 'Exposure' },
+                ].map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => setMetric(option.value)}
+                    className={`focus-ring rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      metric === option.value ? 'bg-white text-accent-700 shadow-sm' : 'text-ink-500'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            }
+          >
+            <DiscrepancyCategoryChart
+              data={analytics?.categories || []}
+              metric={metric}
+              selectedCategory={type}
+              onSelect={(category) => {
+                setType((current) => (current === category ? '' : category))
+                setPage(1)
+              }}
+            />
+          </ChartCard>
+        </div>
+        <Card className="p-5">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">Category summary</p>
+          <div className="mt-4 space-y-4">
+            <div>
+              <p className="text-[11px] text-ink-400">Total records</p>
+              <p className="mt-1 text-2xl font-semibold tabular-nums text-ink-900">
+                {(analytics?.total_records || 0).toLocaleString('en-IN')}
+              </p>
+            </div>
+            <div className="border-t border-line pt-4">
+              <p className="text-[11px] text-ink-400">Total absolute exposure</p>
+              <p className="mt-1 text-2xl font-semibold tabular-nums text-danger-text">
+                {formatCurrency(analytics?.total_exposure || 0, { compact: true })}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3 border-t border-line pt-4">
+              <div>
+                <p className="text-[11px] text-ink-400">Open logs</p>
+                <p className="mt-1 text-lg font-semibold tabular-nums text-warning-text">
+                  {(analytics?.categories || []).reduce((sum, item) => sum + item.open_count, 0).toLocaleString('en-IN')}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-ink-400">Resolved / ignored</p>
+                <p className="mt-1 text-lg font-semibold tabular-nums text-success-text">
+                  {(analytics?.categories || []).reduce((sum, item) => sum + item.resolved_count, 0).toLocaleString('en-IN')}
+                </p>
+              </div>
+            </div>
+          </div>
+        </Card>
+      </div>
 
       <div className="card mb-4 p-4">
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -226,7 +323,7 @@ export default function Discrepancies() {
             aria-label="Filter by discrepancy type"
             value={type}
             onChange={(event) => setType(event.target.value)}
-            options={TYPE_OPTIONS}
+            options={typeOptions}
             placeholder="All discrepancy types"
           />
         </div>

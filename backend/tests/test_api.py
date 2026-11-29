@@ -67,3 +67,44 @@ def test_invalid_report_kind(client: TestClient, auth_headers: dict[str, str]) -
     response = client.get("/api/reports/rows?kind=unknown", headers=auth_headers)
 
     assert response.status_code == 400
+
+
+def test_analytics_endpoints_use_reconciliation_records(client: TestClient, auth_headers, db) -> None:
+    order = add_order(db, amount="10000.00")
+    payment = add_payment(db, order, transaction_id="TXN-ANALYTICS", gateway_ref="GW-ANALYTICS")
+    add_settlement(db, payment, settlement_id="STL-ANALYTICS")
+
+    from app.config import DEFAULT_RECONCILIATION_CONFIG
+    from app.reconciliation.engine import ReconciliationEngine
+
+    ReconciliationEngine(db, DEFAULT_RECONCILIATION_CONFIG).run()
+
+    settlement = client.get("/api/analytics/settlement", headers=auth_headers)
+    gateways = client.get("/api/analytics/gateways", headers=auth_headers)
+    discrepancies = client.get("/api/analytics/discrepancies", headers=auth_headers)
+    trend = client.get("/api/analytics/reconciliation-trend", headers=auth_headers)
+    refunds = client.get("/api/analytics/refunds", headers=auth_headers)
+    model = client.get("/api/analytics/data-model", headers=auth_headers)
+
+    for response in (settlement, gateways, discrepancies, trend, refunds, model):
+        assert response.status_code == 200
+
+    assert settlement.json()["total_expected"] == 9787.6
+    assert settlement.json()["total_received"] == 9787.6
+    assert gateways.json()["gateways"][0]["reconciliation_rate"] == 100.0
+    assert discrepancies.json()["total_records"] == 0
+    assert trend.json()["points"][0]["matched"] == 1
+    assert refunds.json()["total_refunds"] == 0
+    assert "fact_reconciliation" in model.json()["facts"]
+
+
+def test_extended_report_kinds_are_available(client: TestClient, auth_headers) -> None:
+    for kind in ("gateway", "discrepancy_analysis", "refund", "reconciliation_history"):
+        rows = client.get(f"/api/reports/rows?kind={kind}", headers=auth_headers)
+        csv_response = client.get(f"/api/reports/export/csv?kind={kind}", headers=auth_headers)
+        pdf_response = client.get(f"/api/reports/export/pdf?kind={kind}", headers=auth_headers)
+
+        assert rows.status_code == 200
+        assert csv_response.status_code == 200
+        assert pdf_response.status_code == 200
+        assert pdf_response.content.startswith(b"%PDF")

@@ -268,6 +268,8 @@ class ReconciliationResultOut(ORMModel):
     status: str
     discrepancy_reason: str | None
     details: dict[str, Any]
+    gateway_name: str | None = None
+    business_date: datetime | None = None
     created_at: datetime
 
 
@@ -298,6 +300,8 @@ class DiscrepancyOut(ORMModel):
     explanation: str
     investigation_status: str
     detected_at: datetime
+    gateway_name: str | None = None
+    business_date: datetime | None = None
     created_at: datetime
 
 
@@ -398,3 +402,115 @@ class SettingsUpdate(BaseModel):
     @classmethod
     def clean_amount(cls, value: Decimal) -> Decimal:
         return money(value)
+
+
+# ---------------------------------------------------------------------------
+# Analytical layer (DEVL dashboard / reporting)
+# ---------------------------------------------------------------------------
+
+
+class SettlementAnalysisPoint(BaseModel):
+    period: str
+    label: str
+    expected: float
+    received: float
+    difference: float
+    shortfall_pct: float
+    transactions: int
+
+
+class SettlementAnalysis(BaseModel):
+    granularity: str
+    gateway: str | None = None
+    run_id: str | None = None
+    total_expected: float
+    total_received: float
+    total_difference: float
+    shortfall_pct: float
+    points: list[SettlementAnalysisPoint]
+
+
+class GatewayPerformance(BaseModel):
+    gateway: str
+    transactions: int
+    successful: int
+    failed: int
+    pending: int
+    volume: float
+    refund_amount: float
+    reconciliation_rate: float
+    discrepancy_count: int
+
+
+class GatewayPerformanceReport(BaseModel):
+    gateways: list[GatewayPerformance]
+
+
+class DiscrepancyCategory(BaseModel):
+    category: str
+    count: int
+    unique_transactions: int
+    exposure: float
+    open_count: int
+    resolved_count: int
+
+
+class DiscrepancyAnalysis(BaseModel):
+    total_records: int
+    total_exposure: float
+    categories: list[DiscrepancyCategory]
+
+
+class ReconciliationTrendPoint(BaseModel):
+    period: str
+    label: str
+    processed: int
+    matched: int
+    partially_matched: int
+    unmatched: int
+    reconciliation_rate: float
+
+
+class ReconciliationRunCompare(BaseModel):
+    run_id: str
+    started_at: datetime
+    processed: int
+    matched: int
+    reconciliation_rate: float
+    expected: float
+    received: float
+    discrepancy: float
+
+
+class ReconciliationTrend(BaseModel):
+    granularity: str
+    run_id: str | None = None
+    points: list[ReconciliationTrendPoint]
+    runs: list[ReconciliationRunCompare]
+
+
+class RefundPoint(BaseModel):
+    period: str
+    label: str
+    count: int
+    amount: float
+    completed: int
+    pending: int
+    failed: int
+
+
+class RefundAnalytics(BaseModel):
+    total_refunds: int
+    refund_amount: float
+    completed: int
+    pending: int
+    failed: int
+    refund_rate: float
+    points: list[RefundPoint]
+
+
+class AnalyticalDataModel(BaseModel):
+    facts: list[str]
+    dimensions: list[str]
+    row_counts: dict[str, int]
+    source_tables: list[str]

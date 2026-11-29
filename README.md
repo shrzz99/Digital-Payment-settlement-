@@ -13,6 +13,8 @@ A complete, locally runnable reconciliation platform for merchant orders, gatewa
 - **Every exception explained:** partial settlements, missing credits, duplicates, retries, refunds, over-settlements, fee/tax errors, net arithmetic errors and unmatched bank credits each produce a typed discrepancy log with a plain-language reason.
 - **Auditable runs:** each execution has a `run_id`, persisted parameters, results and discrepancy logs. Repeated runs are safe and traceable.
 - **Operational UI:** dashboard KPIs and charts are derived from the database; all tables support search, filters, sorting, pagination, CSV export, CSV import, create and detail views.
+- **Analytical layer:** additive fact/dimension SQL views sit beside the transactional schema; the same persisted facts feed interactive settlement, gateway, discrepancy, reconciliation-trend and refund charts.
+- **Interactive DEVL visualizations:** grouped expected-vs-received bars, gateway comparisons, discrepancy count/exposure bars, reconciliation trends with daily/weekly/monthly grain and run comparison, refund analytics, tooltips, legends, filters and category drill-downs.
 - **Security:** JWT access tokens, bcrypt password hashing, protected routes and validated request schemas.
 
 ---
@@ -54,14 +56,14 @@ Open <http://127.0.0.1:5173>. Sign in with the demo credentials above.
 ## 3. Suggested jury walkthrough (10 minutes)
 
 1. **Sign in** with the demo account. Notice the protected route redirect when logged out.
-2. **Overview** — point out that every KPI and chart comes from `/api/dashboard/*`; use the date range and refresh.
+2. **Overview** — point out that KPIs come from `/api/dashboard/*` and analytical charts from `/api/analytics/*`; use the date range, gateway and time-grain filters, then click a discrepancy category to drill into its records.
 3. **Orders → Payments → Refunds → Settlements** — filter, sort, paginate and open a row. Observe split settlements and retry history in the detail modals.
 4. **Import** — open Payments → Import, download the sample CSV, import it again to see duplicate detection, then download the rejected-row report if any rows fail.
 5. **Export** — click Export CSV on any dataset and open the downloaded file.
-6. **Reconciliation Center** — click **Run reconciliation**. Show the new `RUN-…` id, status distribution and matched/discrepant KPIs.
+6. **Reconciliation Center** — click **Run reconciliation**. Show the new `RUN-…` id, status distribution, daily/weekly/monthly performance trend and recent-run comparison.
 7. **Open a result** — inspect expected vs received amounts, fee breakdown, match strategy and discrepancy log.
 8. **Discrepancies** — open an exception, read the explanation and change its investigation status with PATCH.
-9. **Reports** — switch report types, apply filters, then export CSV and PDF.
+9. **Reports** — switch among executive, settlement, gateway, discrepancy, refund and reconciliation-history reports; apply date/status/gateway filters and export CSV and PDF.
 10. **Settings** — change the fee rate or tolerance, save, then use **Save & run** and compare the new run in the Reconciliation Center.
 
 Seeded data deliberately contains all required edge cases, including duplicates, retries, partial refunds, fee errors and split settlements. See [`docs/demo-script.md`](docs/demo-script.md) for exact talking points.
@@ -75,7 +77,7 @@ Seeded data deliberately contains all required edge cases, including duplicates,
 | Frontend | React 19, Vite 6, Tailwind CSS 3, React Router 7, Recharts, Lucide React, Framer Motion, Axios |
 | Backend | FastAPI, SQLAlchemy 2, Pydantic 2, Pandas, ReportLab, PyJWT, bcrypt |
 | Database | SQLite locally; portable schema also works with PostgreSQL |
-| Tests | Pytest + FastAPI TestClient, 22 passing tests |
+| Tests | Pytest + FastAPI TestClient, 24 passing tests |
 
 ---
 
@@ -97,23 +99,23 @@ digital payment gateway miniproject/
 │   ├── app/
 │   │   ├── main.py               # FastAPI app, CORS, routers, lifespan seeding
 │   │   ├── config.py             # Environment configuration + .env loader
-│   │   ├── database.py           # Engine/session factory
-│   │   ├── models.py             # Normalised SQLAlchemy tables
+│   │   ├── database.py           # Engine, session factory, analytical columns/views
+│   │   ├── models.py             # Normalised SQLAlchemy tables + analytical keys
 │   │   ├── schemas.py            # Pydantic request/response models
 │   │   ├── deps.py               # JWT authentication dependency
-│   │   ├── routes/               # REST endpoints
+│   │   ├── routes/               # REST endpoints, including analytics.py
 │   │   ├── reconciliation/       # engine.py, matcher.py, calculator.py
-│   │   ├── services/             # dashboard, import, reconciliation, report, settings
+│   │   ├── services/             # analytics, dashboard, import, reconciliation, report, settings
 │   │   ├── utils/                # money, pagination, CSV export, security
 │   │   └── seed.py               # Deterministic demo data generator
 │   ├── sample_csv/               # Downloadable correctly formatted CSV files
-│   ├── tests/                    # 22 automated tests
+│   ├── tests/                    # 24 automated tests
 │   ├── run.py
 │   └── requirements.txt
 └── frontend/
     ├── src/
     │   ├── api/                  # Typed-by-convention Axios service modules
-    │   ├── components/           # ui, charts, data, layout components
+    │   ├── components/           # ui, charts (including AnalyticsCharts), data, layout
     │   ├── context/              # Auth and toast providers
     │   ├── hooks/                # Debounce and animated number hooks
     │   ├── pages/                # Nine functional application pages
@@ -133,11 +135,25 @@ digital payment gateway miniproject/
 - `processing_fee = round(retained × fee_rate + fixed_fee, 2)`.
 - `tax = round(processing_fee × tax_rate, 2)`.
 - `expected_net = retained − processing_fee − tax`.
+- `difference = expected_net − received_net`; `shortfall % = (expected − received) ÷ expected × 100`.
 - Bank settlements are grouped by `gateway_reference_id`, so a split settlement is summed across all legs.
 - Only `SETTLED` and `PENDING` settlements enter matching; `PENDING` groups are explicitly flagged.
 - A matching result is unique per `(run_id, transaction_id)`; the engine rolls back the whole run on failure.
 
-See [`docs/algorithm.md`](docs/algorithm.md) for the full decision tree.
+Shared metric definitions used by the dashboard, analytics endpoints, charts and reports:
+
+| Metric | Definition |
+| --- | --- |
+| Reconciliation success rate | `MATCHED ÷ eligible results × 100` (pending and duplicate rows are excluded as non-settlement outcomes) |
+| Payment failure rate | `FAILED captures ÷ all captures × 100` per gateway |
+| Settlement shortfall | `expected − received`; negative values are over-settlements |
+| Refund rate | `completed refund amount ÷ successful captured volume × 100` |
+| Discrepancy exposure | sum of `abs(difference)` over discrepancy logs |
+| Unique affected transactions | distinct `transaction_reference` values within a discrepancy category |
+| Resolution rate | `(RESOLVED + IGNORED) ÷ discrepancy logs × 100` |
+| Average settlement delay | not implemented; no settlement-capture lag metric is claimed |
+
+See [`docs/algorithm.md`](docs/algorithm.md) for the full decision tree and [`docs/database-schema.md`](docs/database-schema.md) for the analytical layer.
 
 ---
 
@@ -149,9 +165,10 @@ All endpoints except `/api/auth/login`, `/api/auth/register` and `/api/health` r
 | --- | --- |
 | Auth | `/api/auth/login`, `/register`, `/me` |
 | Dashboard | `/api/dashboard/summary`, `/charts`, `/recent-activity` (all accept `date_from`, `date_to`) |
+| Analytics | `/api/analytics/settlement`, `/gateways`, `/discrepancies`, `/reconciliation-trend`, `/refunds`, `/data-model` |
 | Source data | `/api/orders`, `/payments`, `/refunds`, `/settlements` — list, detail, `POST`, `/import`, `/export` |
 | Reconciliation | `/api/reconciliation/run`, `/summary`, `/runs`, `/results`, `/results/{id}`, `/discrepancies`, `PATCH /discrepancies/{id}` |
-| Reports | `/api/reports/summary`, `/rows`, `/export/csv`, `/export/pdf` |
+| Reports | `/api/reports/summary`, `/rows`, `/export/csv`, `/export/pdf` (accept `kind`, `date_from`, `date_to`, `status`, `gateway`) |
 | Settings | `/api/settings/reconciliation` GET/PUT |
 | Search | `/api/search?q=` |
 
@@ -164,7 +181,7 @@ Full details: [`docs/api.md`](docs/api.md) and interactive Swagger UI at `/docs`
 ```bash
 cd backend
 python -m pytest -q
-# 22 passed
+# 24 passed
 ```
 
 The suite covers exact match, amount mismatch, missing settlement, duplicates, failed/successful retries, multiple captures, split settlements, partial settlement, full and partial refunds, incorrect fees, Decimal precision, repeated runs, CSV validation/duplicates and authenticated API/report behaviour. See [`docs/testing.md`](docs/testing.md).
@@ -210,4 +227,4 @@ Detailed setup and reset instructions: [`docs/setup.md`](docs/setup.md).
 
 - All data is synthetic. No real financial information is included.
 - This is an end-semester jury/demo project, but the reconciliation engine is structured as a reusable service independent of FastAPI.
-- There is no git repository in the delivered workspace.
+- Source control: <https://github.com/shrzz99/Digital-Payment-settlement-.git> (`main`).

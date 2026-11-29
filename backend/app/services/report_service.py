@@ -18,8 +18,9 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..models import DiscrepancyLog, ReconciliationResult, ReconciliationRun, Refund, Settlement
+from ..models import DiscrepancyLog, PaymentTransaction, ReconciliationResult, ReconciliationRun, Refund, Settlement
 from ..schemas import ReportSummary
+from ..services import analytics_service
 from ..utils.money import ZERO, absolute, json_safe, money
 
 DISCREPANCY_STATUSES = {
@@ -41,15 +42,15 @@ def _filtered_results(
     date_from: datetime | None,
     date_to: datetime | None,
     status: str | None,
+    gateway: str | None = None,
 ) -> list[ReconciliationResult]:
     run = _latest_run(db)
     if run is None:
         return []
     query = db.query(ReconciliationResult).filter(ReconciliationResult.run_id == run.id)
-    if date_from:
-        query = query.filter(ReconciliationResult.created_at >= date_from)
-    if date_to:
-        query = query.filter(ReconciliationResult.created_at <= date_to)
+    business_date = func.coalesce(ReconciliationResult.business_date, ReconciliationResult.created_at)
+    query = _date_filter(business_date, query, date_from, date_to)
+    query = _gateway_filter(query, ReconciliationResult.gateway_name, gateway)
     if status and status.upper() != "ALL":
         query = query.filter(func.upper(ReconciliationResult.status) == status.upper())
     return query.order_by(ReconciliationResult.id).all()
@@ -63,22 +64,44 @@ def _date_filter(column: Any, query: Any, date_from: datetime | None, date_to: d
     return query
 
 
+def _gateway_filter(query: Any, column: Any, gateway: str | None) -> Any:
+    if gateway:
+        query = query.filter(func.lower(func.coalesce(column, "Unknown")) == gateway.strip().lower())
+    return query
+
+
+def _gateway_payment_keys(db: Session, gateway: str | None) -> tuple[set[str], set[str]]:
+    query = db.query(PaymentTransaction)
+    query = _gateway_filter(query, PaymentTransaction.gateway_name, gateway)
+    rows = query.all()
+    return (
+        {row.transaction_id for row in rows},
+        {row.gateway_reference_id for row in rows if row.gateway_reference_id},
+    )
+
+
+def _money_string(value: object) -> str:
+    return str(money(Decimal(str(value or 0)).quantize(Decimal("0.01"))))
+
+
 def get_summary(
     db: Session,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
     status: str | None = None,
+    gateway: str | None = None,
 ) -> ReportSummary:
-    results = _filtered_results(db, date_from, date_to, status)
+    results = _filtered_results(db, date_from, date_to, status, gateway)
     result_ids = [result.id for result in results]
     discrepancies: list[DiscrepancyLog] = []
     if result_ids:
         query = _date_filter(
-            DiscrepancyLog.detected_at,
+            func.coalesce(DiscrepancyLog.business_date, DiscrepancyLog.detected_at),
             db.query(DiscrepancyLog).filter(DiscrepancyLog.result_id.in_(result_ids)),
             date_from,
             date_to,
         )
+        query = _gateway_filter(query, DiscrepancyLog.gateway_name, gateway)
         discrepancies = query.all()
 
     expected = sum((money(result.expected_amount) for result in results), ZERO)
@@ -87,12 +110,15 @@ def get_summary(
         (absolute(result.difference) for result in results if result.status in DISCREPANCY_STATUSES),
         ZERO,
     )
+    payment_ids, gateway_refs = _gateway_payment_keys(db, gateway)
     refund_query = _date_filter(
         Refund.refund_date,
         db.query(Refund).filter(func.upper(Refund.status) == "COMPLETED"),
         date_from,
         date_to,
     )
+    if gateway:
+        refund_query = refund_query.filter(Refund.original_transaction_id.in_(payment_ids))
     refund_total = money(refund_query.with_entities(func.coalesce(func.sum(Refund.amount), 0)).scalar())
     settlement_query = _date_filter(
         Settlement.settlement_date,
@@ -100,6 +126,8 @@ def get_summary(
         date_from,
         date_to,
     )
+    if gateway:
+        settlement_query = settlement_query.filter(Settlement.gateway_reference_id.in_(gateway_refs))
     fee_total = money(settlement_query.with_entities(func.coalesce(func.sum(Settlement.processing_fee), 0)).scalar())
 
     matched = sum(1 for result in results if result.status == "MATCHED")
@@ -124,8 +152,9 @@ def get_rows(
     date_from: datetime | None = None,
     date_to: datetime | None = None,
     status: str | None = None,
+    gateway: str | None = None,
 ) -> list[dict[str, Any]]:
-    results = _filtered_results(db, date_from, date_to, status)
+    results = _filtered_results(db, date_from, date_to, status, gateway)
 
     if kind == "transaction":
         return [
@@ -134,6 +163,7 @@ def get_rows(
                 "transaction_id": result.transaction_id,
                 "order_id": result.order_id or "",
                 "gateway_reference_id": result.gateway_reference_id or "",
+                "gateway_name": result.gateway_name or "Unknown",
                 "status": result.status,
                 "expected_amount": str(money(result.expected_amount)),
                 "received_amount": str(money(result.received_amount)),
@@ -146,9 +176,16 @@ def get_rows(
 
     if kind == "discrepancy":
         result_map = {result.id: result for result in results}
+        log_query = _date_filter(
+            func.coalesce(DiscrepancyLog.business_date, DiscrepancyLog.detected_at),
+            db.query(DiscrepancyLog),
+            date_from,
+            date_to,
+        )
+        log_query = _gateway_filter(log_query, DiscrepancyLog.gateway_name, gateway)
         logs = [
             log
-            for log in db.query(DiscrepancyLog).order_by(DiscrepancyLog.detected_at.desc()).all()
+            for log in log_query.order_by(DiscrepancyLog.detected_at.desc()).all()
             if not result_ids_filter(result_map, log)
         ]
         return [
@@ -157,6 +194,7 @@ def get_rows(
                 "transaction_reference": log.transaction_reference,
                 "order_id": log.order_id or "",
                 "discrepancy_type": log.discrepancy_type,
+                "gateway_name": log.gateway_name or "Unknown",
                 "expected_amount": str(money(log.expected_amount)),
                 "received_amount": str(money(log.received_amount)),
                 "difference": str(money(log.difference)),
@@ -168,12 +206,16 @@ def get_rows(
         ]
 
     if kind == "settlement":
-        settlements = _date_filter(
+        _, gateway_refs = _gateway_payment_keys(db, gateway)
+        settlement_query = _date_filter(
             Settlement.settlement_date,
             db.query(Settlement),
             date_from,
             date_to,
-        ).order_by(Settlement.settlement_date).all()
+        )
+        if gateway:
+            settlement_query = settlement_query.filter(Settlement.gateway_reference_id.in_(gateway_refs))
+        settlements = settlement_query.order_by(Settlement.settlement_date).all()
         return [
             {
                 "settlement_id": settlement.settlement_id,
@@ -194,7 +236,8 @@ def get_rows(
             lambda: {"transactions": 0, "expected": ZERO, "received": ZERO, "discrepancies": 0}
         )
         for result in results:
-            key = result.created_at.date()
+            business_date = result.business_date or result.created_at
+            key = business_date.date()
             grouped[key]["transactions"] += 1
             grouped[key]["expected"] += money(result.expected_amount)
             grouped[key]["received"] += money(result.received_amount)
@@ -211,7 +254,69 @@ def get_rows(
             for day, values in sorted(grouped.items())
         ]
 
-    summary = get_summary(db, date_from, date_to, status)
+    if kind == "gateway":
+        data = analytics_service.gateway_performance(db, date_from, date_to, gateway)
+        return [
+            {
+                "gateway": row["gateway"],
+                "transactions": row["transactions"],
+                "successful": row["successful"],
+                "failed": row["failed"],
+                "pending": row["pending"],
+                "captured_volume": _money_string(row["volume"]),
+                "completed_refund_amount": _money_string(row["refund_amount"]),
+                "reconciliation_rate_pct": row["reconciliation_rate"],
+                "discrepancy_count": row["discrepancy_count"],
+            }
+            for row in data["gateways"]
+        ]
+
+    if kind == "discrepancy_analysis":
+        data = analytics_service.discrepancy_analysis(db, date_from, date_to, status, gateway)
+        return [
+            {
+                "category": row["category"],
+                "records": row["count"],
+                "unique_transactions": row["unique_transactions"],
+                "open_logs": row["open_count"],
+                "resolved_logs": row["resolved_count"],
+                "exposure_amount": _money_string(row["exposure"]),
+            }
+            for row in data["categories"]
+        ]
+
+    if kind == "refund":
+        data = analytics_service.refund_analytics(db, date_from, date_to, gateway)
+        return [
+            {
+                "period": row["period"],
+                "label": row["label"],
+                "count": row["count"],
+                "completed_refund_amount": _money_string(row["amount"]),
+                "completed_count": row["completed"],
+                "pending_count": row["pending"],
+                "failed_count": row["failed"],
+            }
+            for row in data["points"]
+        ]
+
+    if kind == "reconciliation_history":
+        data = analytics_service.reconciliation_trend(db, date_from, date_to, "day", None, gateway)
+        return [
+            {
+                "run_id": row["run_id"],
+                "started_at": row["started_at"].isoformat() if isinstance(row["started_at"], datetime) else str(row["started_at"]),
+                "processed": row["processed"],
+                "matched": row["matched"],
+                "reconciliation_rate_pct": row["reconciliation_rate"],
+                "expected_settlement": _money_string(row["expected"]),
+                "received_settlement": _money_string(row["received"]),
+                "discrepancy_amount": _money_string(row["discrepancy"]),
+            }
+            for row in data["runs"]
+        ]
+
+    summary = get_summary(db, date_from, date_to, status, gateway)
     labels = {
         "total_transactions": "Total transactions processed",
         "total_matched": "Successfully matched",

@@ -30,3 +30,8 @@ export function exportRefundsUrl(params) {
 export async function downloadRefunds(params = {}) {
   await downloadFile('/refunds/export', params, 'refunds_export.csv')
 }
+
+export async function fetchRefundAnalytics(params = {}) {
+  const { data } = await client.get('/analytics/refunds', { params })
+  return data
+}

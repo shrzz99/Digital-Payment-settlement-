@@ -1,10 +1,17 @@
+import { useCallback, useEffect, useState } from 'react'
+import { RefundAnalyticsChart } from '../components/charts/AnalyticsCharts'
 import ResourcePage from '../components/data/ResourcePage'
 import DetailRow from '../components/data/DetailRow'
 import DetailSection from '../components/data/DetailSection'
 import { StatusBadge } from '../components/ui/Badge'
+import { Card } from '../components/ui/Card'
+import Input from '../components/ui/Input'
 import RefText from '../components/ui/RefText'
-import { createRefund, downloadRefunds, fetchRefund, fetchRefunds, importRefunds } from '../api/refunds'
-import { formatCurrency, formatDateTime, localDateTimeInput } from '../utils/format'
+import Select from '../components/ui/Select'
+import { useToast } from '../context/ToastContext'
+import { fetchGatewayPerformance } from '../api/dashboard'
+import { createRefund, downloadRefunds, fetchRefund, fetchRefundAnalytics, fetchRefunds, importRefunds } from '../api/refunds'
+import { formatCurrency, formatDateTime, formatNumber, formatPercent, localDateTimeInput } from '../utils/format'
 
 const STATUS_OPTIONS = [
   { value: 'COMPLETED', label: 'Completed' },
@@ -76,9 +83,105 @@ function RefundDetail({ refund }) {
   )
 }
 
+function RefundAnalyticsPanel() {
+  const toast = useToast()
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
+  const [gateway, setGateway] = useState('')
+  const [gateways, setGateways] = useState([])
+  const [analytics, setAnalytics] = useState(null)
+  const [loading, setLoading] = useState(true)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const params = {
+        date_from: dateFrom ? `${dateFrom}T00:00:00` : undefined,
+        date_to: dateTo ? `${dateTo}T23:59:59` : undefined,
+        gateway: gateway || undefined,
+      }
+      const [data, gatewayData] = await Promise.all([fetchRefundAnalytics(params), fetchGatewayPerformance()])
+      setAnalytics(data)
+      setGateways(gatewayData.gateways || [])
+    } catch (error) {
+      toast.error('Could not load refund analytics', error.normalizedMessage)
+    } finally {
+      setLoading(false)
+    }
+  }, [dateFrom, dateTo, gateway, toast])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  return (
+    <Card className="mb-5 p-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-ink-900">Refund analytics</h3>
+          <p className="mt-1 text-xs leading-relaxed text-ink-500">
+            Monthly refund activity from persisted records. Refund rate = completed refund amount ÷ successful captured volume.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <Input
+            type="date"
+            aria-label="Refund analytics start date"
+            value={dateFrom}
+            max={dateTo || undefined}
+            onChange={(event) => setDateFrom(event.target.value)}
+            className="!h-9 !w-[132px] !text-xs"
+          />
+          <Input
+            type="date"
+            aria-label="Refund analytics end date"
+            value={dateTo}
+            min={dateFrom || undefined}
+            onChange={(event) => setDateTo(event.target.value)}
+            className="!h-9 !w-[132px] !text-xs"
+          />
+          <Select
+            aria-label="Refund analytics gateway"
+            value={gateway}
+            onChange={(event) => setGateway(event.target.value)}
+            options={gateways.map((item) => item.gateway)}
+            placeholder="All gateways"
+            className="!h-9 !w-40 !text-xs"
+          />
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        {[
+          ['Total refunds', formatNumber(analytics?.total_refunds || 0)],
+          ['Completed amount', formatCurrency(analytics?.refund_amount || 0)],
+          ['Completed', formatNumber(analytics?.completed || 0)],
+          ['Pending / failed', `${formatNumber(analytics?.pending || 0)} / ${formatNumber(analytics?.failed || 0)}`],
+          ['Refund rate', formatPercent(analytics?.refund_rate || 0, 2)],
+        ].map(([label, value]) => (
+          <div key={label} className="rounded-xl border border-line bg-slate-50/60 px-3 py-2.5">
+            <p className="truncate text-[11px] font-semibold uppercase tracking-wide text-ink-500">{label}</p>
+            <p className="mt-1 whitespace-nowrap text-base font-semibold tabular-nums text-ink-900">{value}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-4 h-[240px]">
+        {loading ? (
+          <div className="skeleton h-full w-full" />
+        ) : (
+          <RefundAnalyticsChart data={analytics?.points || []} />
+        )}
+      </div>
+    </Card>
+  )
+}
+
 export default function Refunds() {
   return (
-    <ResourcePage
+    <>
+      <RefundAnalyticsPanel />
+      <ResourcePage
       eyebrow="Source data"
       title="Refund Management"
       description="Refund instructions and gateway confirmations that adjust the expected settlement amount."
@@ -96,6 +199,7 @@ export default function Refunds() {
       formFields={formFields}
       defaultForm={{ refund_date: localDateTimeInput(), status: 'COMPLETED' }}
       renderDetail={(refund) => <RefundDetail refund={refund} />}
-    />
+      />
+    </>
   )
 }

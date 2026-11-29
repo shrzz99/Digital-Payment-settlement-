@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowRight, BadgeCheck, Clock3, Play, RefreshCw, ShieldAlert, Workflow } from 'lucide-react'
+import { ReconciliationTrendChart, RunComparisonChart } from '../components/charts/AnalyticsCharts'
+import ChartCard from '../components/charts/ChartCard'
 import DetailRow from '../components/data/DetailRow'
 import DetailSection from '../components/data/DetailSection'
 import { StatusBadge } from '../components/ui/Badge'
@@ -19,6 +21,7 @@ import {
   fetchReconciliationResults,
   fetchReconciliationRuns,
   fetchReconciliationSummary,
+  fetchReconciliationTrend,
   runReconciliation,
 } from '../api/reconciliation'
 import { useToast } from '../context/ToastContext'
@@ -27,6 +30,12 @@ import { formatCurrency, formatDateTime } from '../utils/format'
 import { statusMeta, TONE_DOTS } from '../utils/status'
 
 const PAGE_SIZE = 20
+
+const GRANULARITY_OPTIONS = [
+  { value: 'day', label: 'Daily' },
+  { value: 'week', label: 'Weekly' },
+  { value: 'month', label: 'Monthly' },
+]
 
 const STATUS_OPTIONS = [
   'MATCHED',
@@ -153,11 +162,13 @@ export default function ReconciliationCenter() {
   const debouncedSearch = useDebounce(search, 300)
   const [runId, setRunId] = useState('')
   const [status, setStatus] = useState('')
+  const [granularity, setGranularity] = useState('day')
   const [sortBy, setSortBy] = useState('id')
   const [sortDir, setSortDir] = useState('desc')
   const [page, setPage] = useState(1)
   const [summary, setSummary] = useState(null)
   const [runs, setRuns] = useState([])
+  const [trend, setTrend] = useState(null)
   const [results, setResults] = useState({ items: [], total: 0, pages: 1 })
   const [loading, setLoading] = useState(true)
   const [running, setRunning] = useState(false)
@@ -176,14 +187,19 @@ export default function ReconciliationCenter() {
 
   const loadOverview = useCallback(async () => {
     try {
-      const [summaryData, runsData] = await Promise.all([fetchReconciliationSummary(), fetchReconciliationRuns(20)])
+      const [summaryData, runsData, trendData] = await Promise.all([
+        fetchReconciliationSummary(),
+        fetchReconciliationRuns(20),
+        fetchReconciliationTrend({ granularity, run_id: runId || undefined }),
+      ])
       setSummary(summaryData)
       setRuns(runsData)
+      setTrend(trendData)
       setRunId((current) => current || summaryData.run_id || runsData[0]?.run_id || '')
     } catch (error) {
       toast.error('Could not load reconciliation overview', error.normalizedMessage)
     }
-  }, [toast])
+  }, [granularity, runId, toast])
 
   const loadResults = useCallback(async () => {
     setLoading(true)
@@ -286,6 +302,43 @@ export default function ReconciliationCenter() {
           helper="Absolute difference"
           index={3}
         />
+      </div>
+
+      <div className="mt-5 grid gap-5 xl:grid-cols-3">
+        <div className="min-w-0 xl:col-span-2">
+          <ChartCard
+            title="Reconciliation performance trend"
+            description={`${granularity} processed, matched, partial and unmatched records with success rate`}
+            loading={loading}
+            minHeight="min-h-[280px]"
+            action={
+              <Select
+                aria-label="Trend granularity"
+                value={granularity}
+                onChange={(event) => setGranularity(event.target.value)}
+                options={GRANULARITY_OPTIONS}
+                className="!h-8 !w-28 !text-xs"
+              />
+            }
+          >
+            <ReconciliationTrendChart data={trend?.points || []} />
+          </ChartCard>
+        </div>
+        <ChartCard
+          title="Run comparison"
+          description="Recent runs by matched count and discrepancy value"
+          loading={loading}
+          minHeight="min-h-[280px]"
+        >
+          <RunComparisonChart
+            data={trend?.runs || []}
+            selectedRun={runId}
+            onSelect={(id) => {
+              setRunId(id)
+              setPage(1)
+            }}
+          />
+        </ChartCard>
       </div>
 
       <div className="mt-5 grid gap-5 xl:grid-cols-3">

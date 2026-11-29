@@ -8,6 +8,7 @@ import Input from '../components/ui/Input'
 import KpiCard from '../components/ui/KpiCard'
 import PageHeader from '../components/ui/PageHeader'
 import Select from '../components/ui/Select'
+import { fetchGatewayPerformance } from '../api/dashboard'
 import { downloadReport, fetchReportRows, fetchReportSummary } from '../api/reports'
 import { useToast } from '../context/ToastContext'
 import { formatCurrency, formatDateTime, formatNumber } from '../utils/format'
@@ -17,7 +18,11 @@ const KINDS = [
   { value: 'date', label: 'Daily reconciliation' },
   { value: 'transaction', label: 'Transaction detail' },
   { value: 'settlement', label: 'Bank settlement detail' },
+  { value: 'gateway', label: 'Gateway performance' },
   { value: 'discrepancy', label: 'Discrepancy log' },
+  { value: 'discrepancy_analysis', label: 'Discrepancy analysis' },
+  { value: 'refund', label: 'Refund report' },
+  { value: 'reconciliation_history', label: 'Reconciliation history' },
 ]
 
 const STATUS_OPTIONS = [
@@ -31,7 +36,7 @@ const STATUS_OPTIONS = [
   'REFUND_MISMATCH',
 ].map((value) => ({ value, label: value.replaceAll('_', ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()) }))
 
-const MONEY_KEYS = /amount|difference|expected|received|outstanding|fee|tax|refund|value/i
+const MONEY_KEYS = /amount|difference|expected|received|outstanding|fee|tax|refund|value|volume|exposure/i
 const DATE_KEYS = /date|detected_at|generated_at/i
 
 function renderCell(key, value) {
@@ -49,6 +54,8 @@ export default function Reports() {
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [status, setStatus] = useState('')
+  const [gateway, setGateway] = useState('')
+  const [gateways, setGateways] = useState([])
   const [summary, setSummary] = useState(null)
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
@@ -59,23 +66,26 @@ export default function Reports() {
     date_from: dateFrom ? `${dateFrom}T00:00:00` : undefined,
     date_to: dateTo ? `${dateTo}T23:59:59` : undefined,
     status: status || undefined,
+    gateway: gateway || undefined,
   }
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const [summaryData, rowData] = await Promise.all([
+      const [summaryData, rowData, gatewayData] = await Promise.all([
         fetchReportSummary(params),
         fetchReportRows({ kind, ...params }),
+        fetchGatewayPerformance(),
       ])
       setSummary(summaryData)
       setRows(rowData)
+      setGateways(gatewayData.gateways || [])
     } catch (error) {
       toast.error('Could not generate the report', error.normalizedMessage)
     } finally {
       setLoading(false)
     }
-  }, [kind, dateFrom, dateTo, status, toast])
+  }, [kind, dateFrom, dateTo, status, gateway, toast])
 
   useEffect(() => {
     load()
@@ -106,9 +116,10 @@ export default function Reports() {
     setDateFrom('')
     setDateTo('')
     setStatus('')
+    setGateway('')
   }
 
-  const hasFilters = Boolean(dateFrom || dateTo || status)
+  const hasFilters = Boolean(dateFrom || dateTo || status || gateway)
 
   return (
     <div>
@@ -128,7 +139,7 @@ export default function Reports() {
       />
 
       <div className="card mb-5 p-4">
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
           <Select label="Report type" value={kind} onChange={(event) => setKind(event.target.value)} options={KINDS} />
           <Select
             label="Result status"
@@ -136,6 +147,13 @@ export default function Reports() {
             onChange={(event) => setStatus(event.target.value)}
             options={STATUS_OPTIONS}
             placeholder="All statuses"
+          />
+          <Select
+            label="Gateway"
+            value={gateway}
+            onChange={(event) => setGateway(event.target.value)}
+            options={gateways.map((item) => item.gateway)}
+            placeholder="All gateways"
           />
           <Input label="From date" type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} />
           <Input label="To date" type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} />
