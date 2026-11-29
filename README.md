@@ -34,7 +34,7 @@ python -m pip install -r requirements.txt
 python run.py
 ```
 
-API: <http://127.0.0.1:8000> · Swagger docs: <http://127.0.0.1:8000/docs>
+API: <http://127.0.0.1:8001> · Swagger docs: <http://127.0.0.1:8001/docs>
 
 The SQLite database is created and seeded automatically on first startup. To disable this, set `AUTO_SEED=false`.
 
@@ -47,7 +47,7 @@ cmd /c npm install        # Windows
 cmd /c npm run dev
 ```
 
-Open <http://127.0.0.1:5173>. Sign in with the demo credentials above.
+Open <http://127.0.0.1:5173> (or the next free port Vite prints, such as 5174). Sign in with the demo credentials above.
 
 > The Vite dev server proxies `/api` and `/samples` to the backend, so no CORS configuration is needed locally.
 
@@ -214,10 +214,10 @@ Detailed setup and reset instructions: [`docs/setup.md`](docs/setup.md).
 
 | Symptom | Fix |
 | --- | --- |
-| Login fails | Confirm the backend is running on port 8000 and use the demo credentials. |
+| Login fails | Confirm the backend is running on port 8001 (or the `PORT` you set) and use the demo credentials. |
 | Frontend shows empty tables | Check that `AUTO_SEED` is not `false`, or import the sample CSVs. |
 | `npm run build` fails on a fresh machine | Run `cmd /c npm install` first. |
-| Port already in use | Stop the other process or change `port` in `backend/run.py` and `frontend/vite.config.js`. |
+| Port already in use | Stop the other process, or set `PORT` for the backend and `SF_API_TARGET` for Vite. |
 | Export downloads but is empty | Widen filters or clear the date range; exports honour the active filters. |
 | Stale dashboard numbers | Click Refresh; reconciliation KPIs come from the latest persisted run. |
 

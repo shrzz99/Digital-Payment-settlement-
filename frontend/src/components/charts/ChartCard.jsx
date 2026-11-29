@@ -1,6 +1,6 @@
 import { Skeleton } from '../ui/Skeleton'
 
-export default function ChartCard({ title, description, action, children, loading, minHeight = 'min-h-[224px]' }) {
+export default function ChartCard({ title, description, action, children, loading, unavailable = false, minHeight = 'min-h-[224px]' }) {
   return (
     <div className="card flex h-full flex-col overflow-hidden">
       <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-5 py-4">
@@ -12,7 +12,15 @@ export default function ChartCard({ title, description, action, children, loadin
       </div>
       <div className="flex min-w-0 flex-1 flex-col px-3 pb-3 pt-4">
         <div className={`min-w-0 w-full flex-1 ${minHeight}`}>
-          {loading ? <Skeleton className="h-full w-full" /> : children}
+          {unavailable ? (
+            <div role="alert" className="flex h-full w-full items-center justify-center px-4 text-center text-xs text-ink-500">
+              Data unavailable — see the error message above.
+            </div>
+          ) : loading ? (
+            <Skeleton className="h-full w-full" />
+          ) : (
+            children
+          )}
         </div>
       </div>
     </div>

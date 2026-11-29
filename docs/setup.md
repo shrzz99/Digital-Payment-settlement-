@@ -18,7 +18,7 @@ python -m pip install -r requirements.txt
 python run.py
 ```
 
-`run.py` starts Uvicorn on `http://127.0.0.1:8000`. On first startup:
+`run.py` starts Uvicorn on `http://127.0.0.1:8001`. On first startup:
 
 1. `init_db()` creates every table.
 2. `ensure_seed_data()` creates the demo user and deterministic sample records unless `AUTO_SEED=false`.
@@ -26,11 +26,11 @@ python run.py
 Verify:
 
 ```bash
-curl http://127.0.0.1:8000/api/health
+curl http://127.0.0.1:8001/api/health
 # {"status":"healthy"}
 ```
 
-Interactive API documentation is available at <http://127.0.0.1:8000/docs>.
+Interactive API documentation is available at <http://127.0.0.1:8001/docs>.
 
 ## 3. Frontend installation
 
@@ -42,10 +42,10 @@ npm run dev
 
 On Windows, if PowerShell blocks `npm` scripts, use `cmd /c npm install` and `cmd /c npm run dev`.
 
-Open <http://127.0.0.1:5173>. The Vite config proxies:
+Open the URL Vite prints (5173, or 5174 when 5173 is busy). The Vite config proxies:
 
-- `/api` → `http://127.0.0.1:8000`
-- `/samples` → `http://127.0.0.1:8000`
+- `/api` → `http://127.0.0.1:8001`
+- `/samples` → `http://127.0.0.1:8001`
 
 Production build and preview:
 
@@ -72,11 +72,13 @@ The backend reads `.env` from the project root and then from `backend/`; existin
 | `DATABASE_URL` | SQLite file in `backend/` | Relative SQLite paths resolve from the directory where `python run.py` runs. |
 | `SECRET_KEY` | Demo-only string | Must be changed outside a local demo. |
 | `ALGORITHM` | `HS256` | JWT signing algorithm. |
+| `PORT` | `8001` | Backend Uvicorn port. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `120` | Token lifetime. |
 | `DEMO_EMAIL` | `demo@settlements.io` | Created on first seed. |
 | `DEMO_PASSWORD` | `Demo@1234` | Created on first seed. |
-| `CORS_ORIGINS` | localhost 5173/4173 | Comma-separated browser origins. |
+| `CORS_ORIGINS` | localhost 5173/5174/4173 | Comma-separated browser origins. |
 | `AUTO_SEED` | `true` | Set to `false` for an empty database. |
+| `SF_API_TARGET` | `http://127.0.0.1:8001` | Vite dev/preview proxy target; set it in the shell before `npm run dev`. |
 
 ### PostgreSQL
 

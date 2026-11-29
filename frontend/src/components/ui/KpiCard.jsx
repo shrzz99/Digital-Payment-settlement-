@@ -9,9 +9,9 @@ const ICON_TONES = {
   danger: 'bg-danger-bg text-danger-text',
 }
 
-export default function KpiCard({ label, value, icon: Icon, tone = 'accent', format, helper, loading = false, index = 0 }) {
-  const animated = useAnimatedNumber(loading ? 0 : value)
-  const display = format ? format(animated) : Math.round(animated).toLocaleString('en-IN')
+export default function KpiCard({ label, value, icon: Icon, tone = 'accent', format, helper, loading = false, unavailable = false, index = 0 }) {
+  const animated = useAnimatedNumber(loading || unavailable ? 0 : value)
+  const display = unavailable ? '—' : format ? format(animated) : Math.round(animated).toLocaleString('en-IN')
 
   return (
     <motion.div
@@ -31,7 +31,7 @@ export default function KpiCard({ label, value, icon: Icon, tone = 'accent', for
             </p>
           )}
           <p className="mt-2.5 min-h-[16px] truncate text-[11px] text-ink-500" title={helper}>
-            {helper || ''}
+            {unavailable ? 'Unavailable' : helper || ''}
           </p>
         </div>
         {Icon && (

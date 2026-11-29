@@ -67,7 +67,7 @@ A successful build prints `✓ built` and writes `dist/`. To check the dev serve
 
 ```bash
 cmd /c npm run dev
-# open http://127.0.0.1:5173
+# open the URL Vite prints (5173, or 5174 when 5173 is already in use)
 ```
 
 Manual UI checklist:

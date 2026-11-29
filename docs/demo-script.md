@@ -37,7 +37,7 @@ The gateway rate and the run rate (94 ÷ 146 = 64.38%) intentionally use differe
 
 ## Step 1 — Sign in (30 s)
 
-Open <http://127.0.0.1:5173>. The app redirects to `/login`.
+Open the URL Vite prints, for example <http://127.0.0.1:5174>. The app redirects to `/login`.
 
 Say: *"Routes are protected by JWT. The jury account is pre-filled; password hashing is bcrypt."*
 

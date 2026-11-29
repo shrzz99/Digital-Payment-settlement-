@@ -1,7 +1,7 @@
 # API Reference
 
-Base URL: `http://127.0.0.1:8000`  
-Interactive docs: `http://127.0.0.1:8000/docs`
+Base URL: `http://127.0.0.1:8001`  
+Interactive docs: `http://127.0.0.1:8001/docs`
 
 ## Authentication
 
@@ -14,7 +14,7 @@ Authorization: Bearer <access_token>
 Get a token:
 
 ```bash
-curl -X POST http://127.0.0.1:8000/api/auth/login \
+curl -X POST http://127.0.0.1:8001/api/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email":"demo@settlements.io","password":"Demo@1234"}'
 ```

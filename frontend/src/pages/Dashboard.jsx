@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -89,6 +89,9 @@ export default function Dashboard() {
   const [activity, setActivity] = useState(null)
   const [analytics, setAnalytics] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const requestId = useRef(0)
+  const inFlight = useRef('')
   const toast = useToast()
 
   const load = useCallback(async () => {
@@ -97,7 +100,13 @@ export default function Dashboard() {
       date_to: dateTo ? `${dateTo}T23:59:59` : undefined,
     }
     const analyticsParams = { ...params, gateway: gateway || undefined, granularity }
+    const key = JSON.stringify(analyticsParams)
+    // StrictMode and rapid filter changes must not create duplicate in-flight loads.
+    if (inFlight.current === key) return
+    inFlight.current = key
+    const currentId = ++requestId.current
     setLoading(true)
+    setError('')
     try {
       const [summaryData, chartsData, activityData, settlementData, gatewayData, discrepancyData, trendData, refundData] =
         await Promise.all([
@@ -110,6 +119,7 @@ export default function Dashboard() {
           fetchReconciliationTrend(analyticsParams),
           fetchRefundAnalytics(analyticsParams),
         ])
+      if (currentId !== requestId.current) return
       setSummary(summaryData)
       setCharts(chartsData)
       setActivity(activityData)
@@ -120,10 +130,16 @@ export default function Dashboard() {
         trend: trendData,
         refunds: refundData,
       })
-    } catch (error) {
-      toast.error('Could not load the dashboard', error.normalizedMessage)
+    } catch (requestError) {
+      if (currentId !== requestId.current) return
+      const message = requestError.normalizedMessage || 'Unable to load dashboard data.'
+      setError(message)
+      toast.error('Could not load the dashboard', message)
     } finally {
-      setLoading(false)
+      if (currentId === requestId.current) {
+        inFlight.current = ''
+        setLoading(false)
+      }
     }
   }, [dateFrom, dateTo, gateway, granularity, toast])
 
@@ -138,6 +154,7 @@ export default function Dashboard() {
   const processed = sum(trendPoints, 'processed')
   const matched = sum(trendPoints, 'matched')
   const pending = sum(gatewayRows, 'pending')
+  const unavailable = !loading && (!summary || !analytics)
 
   const kpis = gateway
     ? {
@@ -149,12 +166,12 @@ export default function Dashboard() {
         pending,
       }
     : {
-        volume: summary?.total_transaction_volume || 0,
-        matched: summary?.successfully_reconciled || 0,
-        reconciliationRate: summary?.reconciliation_rate || 0,
-        unmatched: summary?.unmatched_transactions || 0,
-        discrepancy: summary?.total_discrepancy_amount || 0,
-        pending: summary?.pending_settlements || 0,
+        volume: summary?.total_transaction_volume ?? 0,
+        matched: summary?.successfully_reconciled ?? 0,
+        reconciliationRate: summary?.reconciliation_rate ?? 0,
+        unmatched: summary?.unmatched_transactions ?? 0,
+        discrepancy: summary?.total_discrepancy_amount ?? 0,
+        pending: summary?.pending_settlements ?? 0,
       }
 
   return (
@@ -196,6 +213,18 @@ export default function Dashboard() {
           </>
         }
       />
+
+      {error && (
+        <div role="alert" className="card mb-4 flex flex-wrap items-center justify-between gap-3 border-danger-text/20 bg-danger-bg px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-danger-text">Dashboard data could not be loaded</p>
+            <p className="mt-0.5 break-words text-[11px] text-ink-600">{error}</p>
+          </div>
+          <Button size="sm" icon={RefreshCw} onClick={load}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       {summary?.latest_run_id && (
         <p className="mb-4 text-xs text-ink-400">
@@ -244,6 +273,7 @@ export default function Dashboard() {
           icon={CreditCard}
           tone="accent"
           loading={loading}
+          unavailable={unavailable}
           helper={gateway ? `${gateway} captures` : `${summary?.total_transactions ?? 0} transactions`}
           index={0}
         />
@@ -253,6 +283,7 @@ export default function Dashboard() {
           icon={BadgeCheck}
           tone="success"
           loading={loading}
+          unavailable={unavailable}
           helper={gateway ? `${processed} processed` : `${summary?.total_orders ?? 0} merchant orders`}
           index={1}
         />
@@ -263,6 +294,7 @@ export default function Dashboard() {
           icon={ShieldAlert}
           tone="navy"
           loading={loading}
+          unavailable={unavailable}
           helper="Matched ÷ processed"
           index={2}
         />
@@ -272,6 +304,7 @@ export default function Dashboard() {
           icon={AlertTriangle}
           tone="danger"
           loading={loading}
+          unavailable={unavailable}
           helper="Require investigation"
           index={3}
         />
@@ -282,6 +315,7 @@ export default function Dashboard() {
           icon={ShieldAlert}
           tone="warning"
           loading={loading}
+          unavailable={unavailable}
           helper={gateway ? 'Absolute exposure' : 'Absolute difference'}
           index={4}
         />
@@ -291,6 +325,7 @@ export default function Dashboard() {
           icon={WalletCards}
           tone="warning"
           loading={loading}
+          unavailable={unavailable}
           helper={`Refunds ${formatCurrency(analytics?.refunds?.refund_amount ?? 0, { compact: true })}`}
           index={5}
         />
@@ -306,6 +341,7 @@ export default function Dashboard() {
               title="Expected vs received settlement"
               description={`${granularity} comparison · click a period for its shortfall detail`}
               loading={loading}
+              unavailable={unavailable}
               minHeight="min-h-[280px]"
             >
               <div className="flex h-full min-w-0 flex-col gap-2">
@@ -332,6 +368,7 @@ export default function Dashboard() {
             title="Gateway performance"
             description="Captured volume, completed refunds and reconciliation rate"
             loading={loading}
+            unavailable={unavailable}
             minHeight="min-h-[280px]"
           >
             <GatewayPerformanceChart
@@ -343,25 +380,25 @@ export default function Dashboard() {
         </div>
 
         <div className="mt-5 grid gap-5 xl:grid-cols-3">
-          <ChartCard title="Payment volume" description="Successful captures grouped by month" loading={loading}>
+          <ChartCard title="Payment volume" description="Successful captures grouped by month" loading={loading} unavailable={unavailable}>
             <VolumeAreaChart data={charts?.payment_volume || []} />
           </ChartCard>
-          <ChartCard title="Reconciliation trend" description={`${granularity} outcome mix and success rate`} loading={loading}>
+          <ChartCard title="Reconciliation trend" description={`${granularity} outcome mix and success rate`} loading={loading} unavailable={unavailable}>
             <ReconciliationTrendChart data={trendPoints} />
           </ChartCard>
-          <ChartCard title="Reconciliation outcome" description="Latest run result distribution" loading={loading}>
+          <ChartCard title="Reconciliation outcome" description="Latest run result distribution" loading={loading} unavailable={unavailable}>
             <StatusDonut data={charts?.reconciliation_status || []} compact />
           </ChartCard>
         </div>
 
         <div className="mt-5 grid gap-5 xl:grid-cols-3">
-          <ChartCard title="Settlement trend" description="Net bank credits received per month" loading={loading}>
+          <ChartCard title="Settlement trend" description="Net bank credits received per month" loading={loading} unavailable={unavailable}>
             <SettlementTrendChart data={charts?.settlement_trends || []} />
           </ChartCard>
-          <ChartCard title="Capture statuses" description="Gateway transaction status mix" loading={loading}>
+          <ChartCard title="Capture statuses" description="Gateway transaction status mix" loading={loading} unavailable={unavailable}>
             <StatusDonut data={charts?.payment_status_distribution || []} compact />
           </ChartCard>
-          <ChartCard title="Recent activity" description="Newest payments, settlements and refunds" loading={loading}>
+          <ChartCard title="Recent activity" description="Newest payments, settlements and refunds" loading={loading} unavailable={unavailable}>
             <div className="max-h-[240px] space-y-3 overflow-y-auto">
               {(activity?.recent_activity || []).slice(0, 4).map((item) => (
                 <div key={item.id} className="flex items-center gap-2.5">
@@ -389,6 +426,7 @@ export default function Dashboard() {
               title="Discrepancy category analysis"
               description="Click a category to inspect the underlying records"
               loading={loading}
+              unavailable={unavailable}
               action={
                 <div className="flex rounded-lg border border-line bg-slate-50 p-0.5">
                   {[
@@ -420,6 +458,7 @@ export default function Dashboard() {
             title="Refund analytics"
             description="Completed amount with refund status counts"
             loading={loading}
+            unavailable={unavailable}
           >
             <RefundAnalyticsChart data={analytics?.refunds?.points || []} />
           </ChartCard>

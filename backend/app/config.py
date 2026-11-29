@@ -26,6 +26,8 @@ def _load_dotenv(path: Path) -> None:
 for env_file in (BASE_DIR.parent / ".env", BASE_DIR / ".env"):
     _load_dotenv(env_file)
 
+PORT = int(os.getenv("PORT", "8001"))
+
 # SQLite is used locally. Set DATABASE_URL to a postgresql+psycopg:// URL for production.
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'financial_reconciliation.db'}")
 
@@ -41,7 +43,7 @@ CORS_ORIGINS = [
     origin.strip()
     for origin in os.getenv(
         "CORS_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173",
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,http://localhost:4173",
     ).split(",")
     if origin.strip()
 ]
