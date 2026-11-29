@@ -1,0 +1,2 @@
+refund_id,original_transaction_id,order_id,refund_amount,refund_date,status,refund_reference
+RFD-SAMPLE-001,TXN-SAMPLE-003,ORD-SAMPLE-003,3000.00,2026-11-23T09:05:00,COMPLETED,RFR-SAMPLE-001
