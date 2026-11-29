@@ -30,10 +30,11 @@ def summary(
 def charts(
     date_from: datetime | None = None,
     date_to: datetime | None = None,
+    gateway: str | None = None,
     _: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DashboardCharts:
-    return dashboard_service.get_charts(db, date_from, date_to)
+    return dashboard_service.get_charts(db, date_from, date_to, gateway)
 
 
 @router.get("/recent-activity", response_model=DashboardActivity)

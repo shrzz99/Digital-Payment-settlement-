@@ -112,30 +112,47 @@ def _month_buckets(months: int = 6) -> list[tuple[int, int, str]]:
     return buckets
 
 
+def _apply_gateway(query: Any, column: Any, gateway: str | None) -> Any:
+    if gateway:
+        query = query.filter(func.lower(func.coalesce(column, "Unknown")) == gateway.strip().lower())
+    return query
+
+
 def get_charts(
     db: Session,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
+    gateway: str | None = None,
 ) -> DashboardCharts:
     buckets = _month_buckets(6)
     payment_totals: dict[tuple[int, int], Decimal] = defaultdict(lambda: ZERO)
     settlement_totals: dict[tuple[int, int], Decimal] = defaultdict(lambda: ZERO)
 
-    payment_query = _with_dates(
-        db.query(PaymentTransaction).filter(func.upper(PaymentTransaction.status) == "SUCCESS"),
-        PaymentTransaction.transaction_date,
-        date_from,
-        date_to,
+    payment_query = _apply_gateway(
+        _with_dates(
+            db.query(PaymentTransaction).filter(func.upper(PaymentTransaction.status) == "SUCCESS"),
+            PaymentTransaction.transaction_date,
+            date_from,
+            date_to,
+        ),
+        PaymentTransaction.gateway_name,
+        gateway,
     )
     for payment in payment_query.all():
         key = (payment.transaction_date.year, payment.transaction_date.month)
         payment_totals[key] += money(payment.amount)
 
-    settlement_query = _with_dates(
-        db.query(Settlement).filter(func.upper(Settlement.status) == "SETTLED"),
-        Settlement.settlement_date,
-        date_from,
-        date_to,
+    settlement_query = _apply_gateway(
+        _with_dates(
+            db.query(Settlement)
+            .join(PaymentTransaction, PaymentTransaction.gateway_reference_id == Settlement.gateway_reference_id)
+            .filter(func.upper(Settlement.status) == "SETTLED"),
+            Settlement.settlement_date,
+            date_from,
+            date_to,
+        ),
+        PaymentTransaction.gateway_name,
+        gateway,
     )
     for settlement in settlement_query.all():
         key = (settlement.settlement_date.year, settlement.settlement_date.month)
@@ -163,13 +180,17 @@ def get_charts(
     recon_statuses: Counter[str] = Counter()
     if run:
         for row in (
-            _with_dates(
-                db.query(ReconciliationResult.status, func.count(ReconciliationResult.id)).filter(
-                    ReconciliationResult.run_id == run.id
+            _apply_gateway(
+                _with_dates(
+                    db.query(ReconciliationResult.status, func.count(ReconciliationResult.id)).filter(
+                        ReconciliationResult.run_id == run.id
+                    ),
+                    func.coalesce(ReconciliationResult.business_date, ReconciliationResult.created_at),
+                    date_from,
+                    date_to,
                 ),
-                ReconciliationResult.created_at,
-                date_from,
-                date_to,
+                ReconciliationResult.gateway_name,
+                gateway,
             )
             .group_by(ReconciliationResult.status)
             .all()
@@ -181,11 +202,15 @@ def get_charts(
     ]
     payment_distribution = Counter(
         row[0]
-        for row in _with_dates(
-            db.query(PaymentTransaction.status),
-            PaymentTransaction.transaction_date,
-            date_from,
-            date_to,
+        for row in _apply_gateway(
+            _with_dates(
+                db.query(PaymentTransaction.status),
+                PaymentTransaction.transaction_date,
+                date_from,
+                date_to,
+            ),
+            PaymentTransaction.gateway_name,
+            gateway,
         ).all()
     )
     payment_status_distribution = [

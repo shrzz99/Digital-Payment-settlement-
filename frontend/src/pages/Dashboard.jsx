@@ -15,6 +15,7 @@ import {
   DiscrepancyCategoryChart,
   ExpectedReceivedChart,
   GatewayPerformanceChart,
+  OutcomeDistributionChart,
   ReconciliationTrendChart,
   RefundAnalyticsChart,
 } from '../components/charts/AnalyticsCharts'
@@ -40,7 +41,7 @@ import {
 import { fetchDiscrepancyAnalytics, fetchReconciliationTrend } from '../api/reconciliation'
 import { fetchRefundAnalytics } from '../api/refunds'
 import { useToast } from '../context/ToastContext'
-import { formatCurrency, formatDateTime, formatPercent, formatRelative } from '../utils/format'
+import { formatCurrency, formatDateTime, formatNumber, formatPercent, formatRelative } from '../utils/format'
 
 const ACTIVITY_ICONS = {
   PAYMENT: CreditCard,
@@ -83,6 +84,7 @@ export default function Dashboard() {
   const [gateway, setGateway] = useState('')
   const [granularity, setGranularity] = useState('month')
   const [discrepancyMetric, setDiscrepancyMetric] = useState('count')
+  const [trendMetric, setTrendMetric] = useState('volume')
   const [selectedPeriod, setSelectedPeriod] = useState('')
   const [summary, setSummary] = useState(null)
   const [charts, setCharts] = useState(null)
@@ -99,7 +101,8 @@ export default function Dashboard() {
       date_from: dateFrom ? `${dateFrom}T00:00:00` : undefined,
       date_to: dateTo ? `${dateTo}T23:59:59` : undefined,
     }
-    const analyticsParams = { ...params, gateway: gateway || undefined, granularity }
+    const chartParams = { ...params, gateway: gateway || undefined }
+    const analyticsParams = { ...chartParams, granularity }
     const key = JSON.stringify(analyticsParams)
     // StrictMode and rapid filter changes must not create duplicate in-flight loads.
     if (inFlight.current === key) return
@@ -111,7 +114,7 @@ export default function Dashboard() {
       const [summaryData, chartsData, activityData, settlementData, gatewayData, discrepancyData, trendData, refundData] =
         await Promise.all([
           fetchDashboardSummary(params),
-          fetchDashboardCharts(params),
+          fetchDashboardCharts(chartParams),
           fetchDashboardActivity(params),
           fetchSettlementAnalytics(analyticsParams),
           fetchGatewayPerformance(analyticsParams),
@@ -154,6 +157,8 @@ export default function Dashboard() {
   const processed = sum(trendPoints, 'processed')
   const matched = sum(trendPoints, 'matched')
   const pending = sum(gatewayRows, 'pending')
+  const outcomeRows = charts?.reconciliation_status || []
+  const outcomeTotal = sum(outcomeRows, 'value')
   const unavailable = !loading && (!summary || !analytics)
 
   const kpis = gateway
@@ -342,10 +347,10 @@ export default function Dashboard() {
               description={`${granularity} comparison · click a period for its shortfall detail`}
               loading={loading}
               unavailable={unavailable}
-              minHeight="min-h-[280px]"
+              minHeight="min-h-[340px]"
             >
-              <div className="flex h-full min-w-0 flex-col gap-2">
-                <div className="min-h-[210px] flex-1">
+              <div className="flex h-full min-w-0 flex-col gap-3">
+                <div className="min-h-[280px] flex-1">
                   <ExpectedReceivedChart
                     data={analytics?.settlement?.points || []}
                     onSelect={(period) => setSelectedPeriod((current) => (current === period ? '' : period))}
@@ -369,7 +374,7 @@ export default function Dashboard() {
             description="Captured volume, completed refunds and reconciliation rate"
             loading={loading}
             unavailable={unavailable}
-            minHeight="min-h-[280px]"
+            minHeight="min-h-[340px]"
           >
             <GatewayPerformanceChart
               data={gatewayRows}
@@ -380,14 +385,56 @@ export default function Dashboard() {
         </div>
 
         <div className="mt-5 grid gap-5 xl:grid-cols-3">
-          <ChartCard title="Payment volume" description="Successful captures grouped by month" loading={loading} unavailable={unavailable}>
+          <ChartCard
+            title="Payment volume"
+            description="Successful captures grouped by month"
+            loading={loading}
+            unavailable={unavailable}
+            minHeight="min-h-[340px]"
+          >
             <VolumeAreaChart data={charts?.payment_volume || []} />
           </ChartCard>
-          <ChartCard title="Reconciliation trend" description={`${granularity} outcome mix and success rate`} loading={loading} unavailable={unavailable}>
-            <ReconciliationTrendChart data={trendPoints} />
+          <ChartCard
+            title="Reconciliation trend"
+            description={trendMetric === 'rate' ? `Matched ÷ processed · ${granularity}` : `Outcome volume · ${granularity}`}
+            loading={loading}
+            unavailable={unavailable}
+            minHeight="min-h-[340px]"
+            action={
+              <div className="flex rounded-lg border border-line bg-slate-50 p-0.5" role="group" aria-label="Reconciliation trend metric">
+                {[
+                  { value: 'volume', label: 'Volume' },
+                  { value: 'rate', label: 'Success rate' },
+                ].map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => setTrendMetric(option.value)}
+                    className={`focus-ring rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      trendMetric === option.value ? 'bg-white text-accent-700 shadow-sm' : 'text-ink-500'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            }
+          >
+            <ReconciliationTrendChart data={trendPoints} metric={trendMetric} />
           </ChartCard>
-          <ChartCard title="Reconciliation outcome" description="Latest run result distribution" loading={loading} unavailable={unavailable}>
-            <StatusDonut data={charts?.reconciliation_status || []} compact />
+          <ChartCard
+            title="Reconciliation outcome"
+            description="Results from the latest reconciliation run"
+            loading={loading}
+            unavailable={unavailable}
+            minHeight="min-h-[340px]"
+            action={
+              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-ink-600">
+                {formatNumber(outcomeTotal)} processed
+              </span>
+            }
+          >
+            <OutcomeDistributionChart data={outcomeRows} />
           </ChartCard>
         </div>
 

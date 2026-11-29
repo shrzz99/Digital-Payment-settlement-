@@ -1,9 +1,12 @@
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
   ComposedChart,
+  LabelList,
   Legend,
   Line,
   ResponsiveContainer,
@@ -11,12 +14,12 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { AXIS_STYLE, ChartEmpty, COLORS } from './theme'
+import { AXIS_STYLE, ChartEmpty, COLORS, STATUS_COLORS } from './theme'
 import { formatCurrency, formatNumber, formatPercent } from '../../utils/format'
 
 const TOOLTIP_CLASS = 'max-w-[260px] rounded-xl border border-line bg-white px-3 py-2.5 shadow-lift'
-const LEGEND_STYLE = { fontSize: 11, color: '#475569', paddingTop: 4 }
-const GRID = '#EDF1F6'
+const LEGEND_STYLE = { fontSize: 11, color: '#475569', paddingTop: 8 }
+const GRID = '#E9EEF5'
 const CURSOR = { fill: '#F1F5F9' }
 
 export function friendlyLabel(value) {
@@ -258,72 +261,146 @@ export function DiscrepancyCategoryChart({ data = [], metric = 'count', onSelect
   )
 }
 
-function TrendTooltip({ active, payload, label }) {
+function TrendTooltip({ active, payload, label, metric }) {
   if (!active || !payload?.length) return null
   const row = payload[0].payload
   return (
     <div className={TOOLTIP_CLASS}>
       <p className="mb-1.5 truncate text-xs font-semibold text-ink-900">{label}</p>
       <div className="space-y-1">
-        <TooltipRow name="Processed" value={formatNumber(row.processed)} color={COLORS.slate} />
-        <TooltipRow name="Matched" value={formatNumber(row.matched)} color={COLORS.success} />
-        <TooltipRow name="Partially matched" value={formatNumber(row.partially_matched)} color={COLORS.warning} />
-        <TooltipRow name="Unmatched" value={formatNumber(row.unmatched)} color={COLORS.danger} />
-        <TooltipRow name="Reconciliation rate" value={formatPercent(row.reconciliation_rate)} color={COLORS.accent} />
+        {metric === 'rate' ? (
+          <>
+            <TooltipRow name="Reconciliation rate" value={formatPercent(row.reconciliation_rate, 2)} color={COLORS.accent} />
+            <TooltipRow name="Matched / processed" value={`${formatNumber(row.matched)} / ${formatNumber(row.processed)}`} />
+          </>
+        ) : (
+          <>
+            <TooltipRow name="Matched" value={formatNumber(row.matched)} color={COLORS.success} />
+            <TooltipRow name="Partially matched" value={formatNumber(row.partially_matched)} color={COLORS.warning} />
+            <TooltipRow name="Unmatched" value={formatNumber(row.unmatched)} color={COLORS.danger} />
+            <TooltipRow name="Processed" value={formatNumber(row.processed)} color={COLORS.slate} />
+          </>
+        )}
       </div>
     </div>
   )
 }
 
-export function ReconciliationTrendChart({ data = [], onSelect }) {
-  if (!data.length) return <ChartEmpty message="No reconciliation periods in the selected run." />
+export function ReconciliationTrendChart({ data = [], metric = 'volume', onSelect }) {
+  if (!data.length) return <ChartEmpty message="No reconciliation periods in the selected range." />
+
+  const handleClick = (state) => {
+    const row = firstPayload(state)
+    if (row && onSelect) onSelect(row.period)
+  }
+  const xAxis = (
+    <XAxis
+      dataKey="label"
+      axisLine={false}
+      tickLine={false}
+      tick={AXIS_STYLE}
+      tickMargin={10}
+      interval="preserveStartEnd"
+      minTickGap={16}
+      padding={{ left: 12, right: 12 }}
+    />
+  )
+
+  if (metric === 'rate') {
+    return (
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={data} margin={{ top: 16, right: 18, left: 0, bottom: 8 }} onClick={handleClick}>
+          <defs>
+            <linearGradient id="trendRateFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={COLORS.accent} stopOpacity={0.2} />
+              <stop offset="100%" stopColor={COLORS.accent} stopOpacity={0.01} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid vertical={false} stroke={GRID} strokeDasharray="3 6" />
+          {xAxis}
+          <YAxis
+            domain={[0, 100]}
+            axisLine={false}
+            tickLine={false}
+            tick={AXIS_STYLE}
+            tickMargin={8}
+            tickFormatter={(value) => `${value}%`}
+            width={48}
+          />
+          <Tooltip content={<TrendTooltip metric="rate" />} cursor={{ stroke: '#CBD5E1', strokeDasharray: '4 4' }} />
+          <Area
+            type="monotone"
+            dataKey="reconciliation_rate"
+            name="Reconciliation rate"
+            stroke={COLORS.accent}
+            strokeWidth={2.5}
+            fill="url(#trendRateFill)"
+            activeDot={{ r: 4, strokeWidth: 2, stroke: '#fff' }}
+            animationDuration={700}
+          />
+        </AreaChart>
+      </ResponsiveContainer>
+    )
+  }
+
   return (
     <ResponsiveContainer width="100%" height="100%">
-      <ComposedChart
-        data={data}
-        margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
-        onClick={(state) => {
-          const row = firstPayload(state)
-          if (row && onSelect) onSelect(row.period)
-        }}
-      >
-        <CartesianGrid vertical={false} stroke={GRID} />
-        <XAxis dataKey="label" axisLine={false} tickLine={false} tick={AXIS_STYLE} dy={8} minTickGap={12} />
-        <YAxis yAxisId="counts" axisLine={false} tickLine={false} tick={AXIS_STYLE} width={34} allowDecimals={false} />
-        <YAxis
-          yAxisId="rate"
-          orientation="right"
+      <BarChart data={data} margin={{ top: 16, right: 18, left: 0, bottom: 8 }} onClick={handleClick} barSize={22}>
+        <CartesianGrid vertical={false} stroke={GRID} strokeDasharray="3 6" />
+        {xAxis}
+        <YAxis axisLine={false} tickLine={false} tick={AXIS_STYLE} tickMargin={8} width={44} allowDecimals={false} />
+        <Tooltip content={<TrendTooltip metric="volume" />} cursor={CURSOR} />
+        <Legend verticalAlign="top" iconType="circle" wrapperStyle={LEGEND_STYLE} />
+        <Bar dataKey="matched" name="Matched" stackId="outcome" fill={COLORS.success} animationDuration={700} />
+        <Bar dataKey="partially_matched" name="Partially matched" stackId="outcome" fill={COLORS.warning} animationDuration={700} />
+        <Bar dataKey="unmatched" name="Unmatched" stackId="outcome" fill={COLORS.danger} radius={[4, 4, 0, 0]} animationDuration={700} />
+      </BarChart>
+    </ResponsiveContainer>
+  )
+}
+
+function OutcomeTooltip({ active, payload }) {
+  if (!active || !payload?.length) return null
+  const row = payload[0].payload
+  return (
+    <div className={TOOLTIP_CLASS}>
+      <p className="mb-1.5 text-xs font-semibold text-ink-900">{row.name}</p>
+      <TooltipRow name="Records" value={formatNumber(row.value)} color={payload[0].fill || COLORS.accent} />
+    </div>
+  )
+}
+
+export function OutcomeDistributionChart({ data = [] }) {
+  if (!data.length) return <ChartEmpty message="No reconciliation outcomes in the selected range." />
+  const rows = [...data].sort((left, right) => Number(right.value || 0) - Number(left.value || 0))
+
+  return (
+    <ResponsiveContainer width="100%" height="100%">
+      <BarChart data={rows} layout="vertical" margin={{ top: 12, right: 46, left: 0, bottom: 4 }} barSize={18}>
+        <CartesianGrid horizontal={false} stroke={GRID} strokeDasharray="3 6" />
+        <XAxis
+          type="number"
           axisLine={false}
           tickLine={false}
           tick={AXIS_STYLE}
-          width={38}
-          domain={[0, 100]}
-          tickFormatter={(value) => `${value}%`}
+          tickMargin={8}
+          allowDecimals={false}
+          tickFormatter={(value) => formatNumber(value)}
         />
-        <Tooltip content={<TrendTooltip />} cursor={CURSOR} />
-        <Legend verticalAlign="top" iconType="circle" wrapperStyle={LEGEND_STYLE} />
-        <Bar yAxisId="counts" dataKey="processed" name="Processed" fill="#E2E8F0" />
-        <Bar yAxisId="counts" dataKey="matched" name="Matched" fill={COLORS.success} />
-        <Line
-          yAxisId="counts"
-          type="monotone"
-          dataKey="partially_matched"
-          name="Partially matched"
-          stroke={COLORS.warning}
-          strokeWidth={2}
-          dot={false}
-        />
-        <Line yAxisId="counts" type="monotone" dataKey="unmatched" name="Unmatched" stroke={COLORS.danger} strokeWidth={2} dot={false} />
-        <Line
-          yAxisId="rate"
-          type="monotone"
-          dataKey="reconciliation_rate"
-          name="Reconciliation rate"
-          stroke={COLORS.accent}
-          strokeWidth={2.25}
-          dot={false}
-        />
-      </ComposedChart>
+        <YAxis type="category" dataKey="name" axisLine={false} tickLine={false} tick={AXIS_STYLE} tickMargin={8} width={150} />
+        <Tooltip content={<OutcomeTooltip />} cursor={CURSOR} />
+        <Bar dataKey="value" name="Records" radius={[0, 4, 4, 0]} animationDuration={700}>
+          {rows.map((row) => (
+            <Cell key={row.name} fill={STATUS_COLORS[row.name] || COLORS.accent} />
+          ))}
+          <LabelList
+            dataKey="value"
+            position="right"
+            formatter={(value) => formatNumber(value)}
+            style={{ fontSize: 11, fill: '#475569', fontWeight: 600 }}
+          />
+        </Bar>
+      </BarChart>
     </ResponsiveContainer>
   )
 }

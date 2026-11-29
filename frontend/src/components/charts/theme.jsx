@@ -39,7 +39,7 @@ export function CustomTooltip({ active, payload, label, formatter }) {
   )
 }
 
-export const AXIS_STYLE = { fontSize: 11, fill: '#94A3B8' }
+export const AXIS_STYLE = { fontSize: 11, fill: '#64748B' }
 
 export function ChartEmpty({ message = 'No data available for the selected filters.' }) {
   return (
